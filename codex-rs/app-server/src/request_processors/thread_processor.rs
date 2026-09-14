@@ -436,6 +436,7 @@ fn validate_dynamic_tools(tools: &[DynamicToolSpec]) -> Result<(), String> {
 
 #[derive(Clone)]
 pub(crate) struct ThreadRequestProcessor {
+    auth_reloader: Arc<crate::auth_reloader::AuthReloader>,
     pub(super) auth_manager: Arc<AuthManager>,
     pub(super) thread_manager: Arc<ThreadManager>,
     pub(super) outgoing: Arc<OutgoingMessageSender>,
@@ -470,6 +471,7 @@ enum RunningThreadResumeResult {
 impl ThreadRequestProcessor {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
+        auth_reloader: Arc<crate::auth_reloader::AuthReloader>,
         auth_manager: Arc<AuthManager>,
         thread_manager: Arc<ThreadManager>,
         outgoing: Arc<OutgoingMessageSender>,
@@ -490,6 +492,7 @@ impl ThreadRequestProcessor {
     ) -> Self {
         Self {
             auth_manager,
+            auth_reloader,
             thread_manager,
             outgoing,
             arg0_paths,
@@ -519,6 +522,8 @@ impl ThreadRequestProcessor {
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.auth_reloader.reload().await;
+        let _auth_guard = self.auth_manager.retain_auth_for_turn().await;
         self.thread_start_inner(
             request_id,
             params,
@@ -3666,6 +3671,8 @@ impl ThreadRequestProcessor {
                 return Ok(ControlFlow::Break(()));
             }
         };
+        self.auth_reloader.reload().await;
+        let _auth_guard = self.auth_manager.retain_auth_for_turn().await;
 
         let ThreadResumeParams {
             thread_id,

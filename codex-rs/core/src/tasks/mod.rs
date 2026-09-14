@@ -285,6 +285,7 @@ impl Session {
         input: Vec<TurnInput>,
         task: T,
     ) {
+        let auth_guard = self.services.auth_manager.retain_auth_for_turn().await;
         // Inherited or recovered roots are applied before task start. Otherwise this
         // task owns its turn, including background work. Later mail cannot change it.
         turn_context
@@ -359,6 +360,7 @@ impl Session {
         );
         let handle = tokio::spawn(
             async move {
+                let _auth_guard = auth_guard;
                 let ctx_for_finish = Arc::clone(&ctx);
                 let task_result = task_for_run
                     .run(

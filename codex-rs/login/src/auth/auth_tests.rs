@@ -1435,6 +1435,11 @@ async fn external_auth_keeps_cached_credentials_after_permanent_reload_failure()
 
     assert_eq!(external_auth.resolve_count.load(Ordering::SeqCst), 1);
 
+    let reload = manager.try_reload_from_storage().await.unwrap().unwrap();
+    assert!(!reload.changed);
+    drop(reload);
+    assert_eq!(manager.auth_cached(), Some(auth.clone()));
+
     assert_eq!(manager.auth().await, Some(auth.clone()));
     assert_eq!(external_auth.resolve_count.load(Ordering::SeqCst), 2);
     assert_eq!(
