@@ -11,12 +11,20 @@ if ([string]::IsNullOrWhiteSpace($Release)) {
     $Release = "latest"
 }
 
+$GitHubRepository = if ([string]::IsNullOrWhiteSpace($env:CODEX_GITHUB_REPOSITORY)) {
+    "openai/codex"
+} else {
+    $env:CODEX_GITHUB_REPOSITORY
+}
+
 $NonInteractive = $env:CODEX_NON_INTERACTIVE -match "^(?i:1|true|yes)$"
 $DefaultPreferReleasesOpenAICom = $true
-$PreferReleasesOpenAICom = if ([string]::IsNullOrWhiteSpace($env:CODEX_INSTALLER_USE_RELEASES_OPENAI_COM)) {
+$PreferReleasesOpenAICom = if (-not [string]::IsNullOrWhiteSpace($env:CODEX_INSTALLER_USE_RELEASES_OPENAI_COM)) {
+    $env:CODEX_INSTALLER_USE_RELEASES_OPENAI_COM -match "^(?i:1|true|yes)$"
+} elseif ($GitHubRepository -eq "openai/codex") {
     $DefaultPreferReleasesOpenAICom
 } else {
-    $env:CODEX_INSTALLER_USE_RELEASES_OPENAI_COM -match "^(?i:1|true|yes)$"
+    $false
 }
 $ReleasesBaseUri = "https://releases.openai.com/codex"
 $ReleasesMetadataTimeoutSec = 30
@@ -36,6 +44,27 @@ function Write-WarningStep {
     )
 
     Write-Warning $Message
+}
+
+function Get-GitHubReleaseAssetUrl {
+    param(
+        [string]$Version,
+        [string]$Asset
+    )
+
+    return "https://github.com/$GitHubRepository/releases/download/rust-v$Version/$Asset"
+}
+
+function Get-GitHubReleaseMetadataUrl {
+    param(
+        [string]$Version = $null
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        return "https://api.github.com/repos/$GitHubRepository/releases/latest"
+    }
+
+    return "https://api.github.com/repos/$GitHubRepository/releases/tags/rust-v$Version"
 }
 
 function Prompt-YesNo {
@@ -172,9 +201,9 @@ function Resolve-ReleaseAssetSelection {
     $checksumFallbackUrl = $null
     if ($ResolvedRelease.Source -eq "ReleasesOpenAICom") {
         $packageUrl = "$ReleasesBaseUri/releases/$version/$packageAsset"
-        $packageFallbackUrl = "https://github.com/openai/codex/releases/download/rust-v$version/$packageAsset"
+        $packageFallbackUrl = Get-GitHubReleaseAssetUrl -Version $version -Asset $packageAsset
         $checksumUrl = "$ReleasesBaseUri/releases/$version/$checksumAsset"
-        $checksumFallbackUrl = "https://github.com/openai/codex/releases/download/rust-v$version/$checksumAsset"
+        $checksumFallbackUrl = Get-GitHubReleaseAssetUrl -Version $version -Asset $checksumAsset
     }
 
     $packageMetadata = Find-ReleaseAssetMetadata -AssetName $packageAsset -ReleaseMetadata $releaseMetadata -Url $packageUrl -FallbackUrl $packageFallbackUrl
@@ -193,7 +222,7 @@ function Resolve-ReleaseAssetSelection {
     $packageFallbackUrl = $null
     if ($ResolvedRelease.Source -eq "ReleasesOpenAICom") {
         $packageUrl = "$ReleasesBaseUri/releases/$version/$packageAsset"
-        $packageFallbackUrl = "https://github.com/openai/codex/releases/download/rust-v$version/$packageAsset"
+        $packageFallbackUrl = Get-GitHubReleaseAssetUrl -Version $version -Asset $packageAsset
     }
     $packageMetadata = Find-ReleaseAssetMetadata -AssetName $packageAsset -ReleaseMetadata $releaseMetadata -Url $packageUrl -FallbackUrl $packageFallbackUrl
     if ($null -eq $packageMetadata) {
@@ -332,11 +361,11 @@ function Resolve-ReleaseFromGitHub {
 
     if ($NormalizedVersion -eq "latest") {
         $requestedRelease = "latest"
-        $metadataUri = "https://api.github.com/repos/openai/codex/releases/latest"
+        $metadataUri = Get-GitHubReleaseMetadataUrl
     } else {
         $resolvedVersion = $NormalizedVersion
         $requestedRelease = $resolvedVersion
-        $metadataUri = "https://api.github.com/repos/openai/codex/releases/tags/rust-v$resolvedVersion"
+        $metadataUri = Get-GitHubReleaseMetadataUrl -Version $resolvedVersion
     }
 
     try {

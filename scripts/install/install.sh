@@ -4,8 +4,14 @@ set -eu
 
 RELEASE="${CODEX_RELEASE:-latest}"
 NON_INTERACTIVE="${CODEX_NON_INTERACTIVE:-false}"
-DEFAULT_PREFER_RELEASES_OPENAI_COM="true"
-PREFER_RELEASES_OPENAI_COM="${CODEX_INSTALLER_USE_RELEASES_OPENAI_COM:-$DEFAULT_PREFER_RELEASES_OPENAI_COM}"
+GITHUB_REPOSITORY="${CODEX_GITHUB_REPOSITORY:-openai/codex}"
+if [ -n "${CODEX_INSTALLER_USE_RELEASES_OPENAI_COM:-}" ]; then
+  PREFER_RELEASES_OPENAI_COM="$CODEX_INSTALLER_USE_RELEASES_OPENAI_COM"
+elif [ "$GITHUB_REPOSITORY" = "openai/codex" ]; then
+  PREFER_RELEASES_OPENAI_COM="true"
+else
+  PREFER_RELEASES_OPENAI_COM="false"
+fi
 RELEASES_BASE_URL="https://releases.openai.com/codex"
 RELEASES_CONNECT_TIMEOUT=10
 RELEASES_METADATA_TIMEOUT=30
@@ -86,6 +92,7 @@ Usage: install.sh [--release VERSION]
 Environment:
   CODEX_RELEASE          Version to install; overridden by --release.
   CODEX_NON_INTERACTIVE  Set to 1, true, or yes to skip prompts.
+  CODEX_GITHUB_REPOSITORY GitHub repository in OWNER/REPO form.
   CODEX_INSTALLER_USE_RELEASES_OPENAI_COM
                          Set to 0, false, or no to use GitHub Releases.
 EOF
@@ -307,7 +314,7 @@ release_url_for_asset() {
   asset="$1"
   resolved_version="$2"
 
-  printf 'https://github.com/openai/codex/releases/download/rust-v%s/%s\n' "$resolved_version" "$asset"
+  printf 'https://github.com/%s/releases/download/rust-v%s/%s\n' "$GITHUB_REPOSITORY" "$resolved_version" "$asset"
 }
 
 releases_url_for_asset() {
@@ -320,7 +327,7 @@ releases_url_for_asset() {
 release_metadata_url() {
   resolved_version="$1"
 
-  printf 'https://api.github.com/repos/openai/codex/releases/tags/rust-v%s\n' "$resolved_version"
+  printf 'https://api.github.com/repos/%s/releases/tags/rust-v%s\n' "$GITHUB_REPOSITORY" "$resolved_version"
 }
 
 parse_downloaded_release_metadata() {
@@ -349,7 +356,7 @@ resolve_release_from_github() {
   normalized_version="$1"
   if [ "$normalized_version" = "latest" ]; then
     requested_release="latest"
-    metadata_url="https://api.github.com/repos/openai/codex/releases/latest"
+    metadata_url="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest"
   else
     resolved_version="$normalized_version"
     requested_release="$resolved_version"

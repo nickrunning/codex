@@ -1,0 +1,115 @@
+name: personal-linux-release
+
+on:
+  push:
+    tags:
+      - "rust-v*.*.*"
+      - "rust-v*.*.*-alpha*"
+      - "rust-v*.*.*-beta*"
+
+permissions:
+  contents: write
+
+env:
+  TARGET: x86_64-unknown-linux-musl
+  CODEX_REPO_ROOT: ${{ github.workspace }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.0
+          use-cache: false
+
+      - name: Install MUSL build tools
+        shell: bash
+        env:
+          TARGET: x86_64-unknown-linux-musl
+        run: bash .github/scripts/install-musl-build-tools.sh
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#rust-v}"
+          base_tag_version="${tag_version%%-*}"
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' codex-rs/Cargo.toml | head -1)"
+          if [[ "$base_tag_version" != "$cargo_version" ]]; then
+            echo "Tag version $tag_version does not match Cargo.toml version $cargo_version" >&2
+            exit 1
+          fi
+
+      - name: Build bwrap
+        working-directory: codex-rs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --target "$TARGET" --release --bin bwrap
+          bwrap_path="target/$TARGET/release/bwrap"
+          strip --strip-debug --strip-unneeded "$bwrap_path"
+          digest="$(sha256sum "$bwrap_path" | awk '{print $1}')"
+          echo "CODEX_BWRAP_SHA256=$digest" >> "$GITHUB_ENV"
+
+      - name: Configure rusty_v8 artifacts
+        uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-unknown-linux-musl
+
+      - name: Build Codex binaries
+        working-directory: codex-rs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --target "$TARGET" --release \
+            --bin codex \
+            --bin codex-code-mode-host
+
+      - name: Install package tools
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Assemble package archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bash .github/scripts/build-codex-package-archive.sh \
+            --target "$TARGET" \
+            --bundle primary \
+            --entrypoint-dir "codex-rs/target/$TARGET/release" \
+            --archive-dir dist
+
+          sha256sum "dist/codex-package-$TARGET.tar.gz" |
+            awk -v name="codex-package-$TARGET.tar.gz" '{print $1 "  " name}' \
+            > dist/codex-package_SHA256SUMS
+          # Bake this repository into the release copies so users can run the
+          # installer without knowing the CODEX_GITHUB_REPOSITORY override.
+          sed "s|openai/codex|${GITHUB_REPOSITORY}|g" \
+            scripts/install/install.sh > dist/install.sh
+          sed "s|openai/codex|${GITHUB_REPOSITORY}|g" \
+            scripts/install/install.ps1 > dist/install.ps1
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/codex-package-${{ env.TARGET }}.tar.gz
+            dist/codex-package_SHA256SUMS
+            dist/install.sh
+            dist/install.ps1
