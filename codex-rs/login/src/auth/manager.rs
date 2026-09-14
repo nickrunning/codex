@@ -21,6 +21,10 @@ use tokio::sync::Semaphore;
 use tokio::sync::watch;
 use tracing::instrument;
 
+#[path = "reload.rs"]
+mod reload;
+pub use reload::AuthReloadGuard;
+
 use codex_agent_identity::ChatGptEnvironment;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::config_types::ForcedLoginMethod;
@@ -156,16 +160,24 @@ impl AgentIdentityBootstrapCooldown {
 impl PartialEq for CodexAuth {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::ApiKey(a), Self::ApiKey(b)) => a == b,
+            (Self::Chatgpt(_), Self::Chatgpt(_)) => {
+                self.get_current_auth_json() == other.get_current_auth_json()
+            }
+            (Self::ChatgptAuthTokens(_), Self::ChatgptAuthTokens(_)) => {
+                self.get_current_token_data() == other.get_current_token_data()
+            }
             (Self::Headers(a), Self::Headers(b)) => a == b,
+            (Self::AgentIdentity(a), Self::AgentIdentity(b)) => a.record() == b.record(),
             (Self::PersonalAccessToken(a), Self::PersonalAccessToken(b)) => a == b,
             (Self::BedrockApiKey(a), Self::BedrockApiKey(b)) => a == b,
             (Self::BedrockAccessKeys(a), Self::BedrockAccessKeys(b)) => a == b,
-            _ => self.api_auth_mode() == other.api_auth_mode(),
+            _ => false,
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyAuth {
     api_key: String,
 }
@@ -2030,9 +2042,10 @@ impl UnauthorizedRecovery {
 /// consistent snapshot.
 ///
 /// External modifications to `auth.json` will NOT be observed until
-/// `reload()` is called explicitly. This matches the design goal of avoiding
-/// different parts of the program seeing inconsistent auth data mid‑run.
+/// `reload()` is called explicitly or an idle storage reload is requested.
+/// Automatic storage reloads are coordinated with turns sharing this manager.
 pub struct AuthManager {
+    auth_reload_lock: Arc<tokio::sync::Mutex<()>>,
     codex_home: PathBuf,
     inner: RwLock<CachedAuth>,
     auth_change_tx: watch::Sender<u64>,
@@ -2174,6 +2187,7 @@ impl AuthManager {
             }),
             auth_change_tx,
             auth_change_state_tx: watch::channel(AuthChangeState::default()).0,
+            auth_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             enable_codex_api_key_env,
             auth_credentials_store_mode,
             keyring_backend_kind,
@@ -2209,6 +2223,7 @@ impl AuthManager {
             inner: RwLock::new(cached),
             auth_change_tx,
             auth_change_state_tx: watch::channel(AuthChangeState::default()).0,
+            auth_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             enable_codex_api_key_env: false,
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             keyring_backend_kind: AuthKeyringBackendKind::default(),
@@ -2238,6 +2253,7 @@ impl AuthManager {
             inner: RwLock::new(cached),
             auth_change_tx,
             auth_change_state_tx: watch::channel(AuthChangeState::default()).0,
+            auth_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             enable_codex_api_key_env: false,
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             keyring_backend_kind: AuthKeyringBackendKind::default(),
@@ -2271,6 +2287,7 @@ impl AuthManager {
             inner: RwLock::new(cached),
             auth_change_tx,
             auth_change_state_tx: watch::channel(AuthChangeState::default()).0,
+            auth_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             enable_codex_api_key_env: false,
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             keyring_backend_kind: AuthKeyringBackendKind::default(),
@@ -2302,6 +2319,7 @@ impl AuthManager {
             }),
             auth_change_tx,
             auth_change_state_tx: watch::channel(AuthChangeState::default()).0,
+            auth_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             enable_codex_api_key_env: false,
             auth_credentials_store_mode: AuthCredentialsStoreMode::File,
             keyring_backend_kind: AuthKeyringBackendKind::default(),
@@ -2477,30 +2495,7 @@ impl AuthManager {
     }
 
     fn auths_equal_for_refresh(a: Option<&CodexAuth>, b: Option<&CodexAuth>) -> bool {
-        match (a, b) {
-            (None, None) => true,
-            (Some(a), Some(b)) => match (a.api_auth_mode(), b.api_auth_mode()) {
-                (AuthMode::ApiKey, AuthMode::ApiKey) => a.api_key() == b.api_key(),
-                (AuthMode::Chatgpt, AuthMode::Chatgpt) => {
-                    a.get_current_auth_json() == b.get_current_auth_json()
-                }
-                (AuthMode::ChatgptAuthTokens, AuthMode::ChatgptAuthTokens) => {
-                    a.get_current_token_data() == b.get_current_token_data()
-                }
-                (AuthMode::Headers, AuthMode::Headers) => a == b,
-                (AuthMode::AgentIdentity, AuthMode::AgentIdentity) => match (a, b) {
-                    (CodexAuth::AgentIdentity(a), CodexAuth::AgentIdentity(b)) => {
-                        a.record() == b.record()
-                    }
-                    _ => false,
-                },
-                (AuthMode::PersonalAccessToken, AuthMode::PersonalAccessToken) => a == b,
-                (AuthMode::BedrockApiKey, AuthMode::BedrockApiKey) => a == b,
-                (AuthMode::BedrockAccessKeys, AuthMode::BedrockAccessKeys) => a == b,
-                _ => false,
-            },
-            _ => false,
-        }
+        Self::auths_equal(a, b)
     }
 
     fn auths_equal(a: Option<&CodexAuth>, b: Option<&CodexAuth>) -> bool {

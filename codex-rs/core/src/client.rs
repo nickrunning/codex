@@ -306,6 +306,7 @@ struct WebsocketSession {
     last_response_rx: Option<oneshot::Receiver<LastResponse>>,
     last_response_from_untraced_warmup: bool,
     connection_reused: StdMutex<bool>,
+    connected_auth: Option<CodexAuth>,
 }
 
 // This is intentionally not a `PartialEq` implementation: request equality includes `input` and
@@ -546,6 +547,10 @@ impl ModelClient {
             .cached_websocket_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = websocket_session;
+    }
+
+    pub(crate) fn reset_cached_websocket_session(&self) {
+        self.store_cached_websocket_session(WebsocketSession::default());
     }
 
     pub(crate) fn force_http_fallback(
@@ -1454,6 +1459,7 @@ impl ModelClientSession {
             .await?;
         self.websocket_session.connection = Some(connection);
         self.websocket_session.endpoint = Some(endpoint);
+        self.websocket_session.connected_auth = client_setup.auth.clone();
         self.websocket_session
             .set_connection_reused(/*connection_reused*/ false);
         Ok(())
@@ -1483,16 +1489,23 @@ impl ModelClientSession {
             auth_context,
             request_route_telemetry,
             endpoint,
+            auth,
         } = params;
+        let auth_changed = self.websocket_session.connected_auth.as_ref() != auth;
         let needs_new = match self.websocket_session.connection.as_ref() {
             Some(conn) => {
-                self.websocket_session.endpoint != Some(endpoint) || conn.is_closed().await
+                auth_changed
+                    || self.websocket_session.endpoint != Some(endpoint)
+                    || conn.is_closed().await
             }
             None => true,
         };
 
         if needs_new {
             self.reset_websocket_session();
+            if auth_changed {
+                self.turn_state = Arc::new(OnceLock::new());
+            }
             let new_conn = match self
                 .client
                 .connect_websocket(
@@ -1516,6 +1529,7 @@ impl ModelClientSession {
             };
             self.websocket_session.connection = Some(new_conn);
             self.websocket_session.endpoint = Some(endpoint);
+            self.websocket_session.connected_auth = auth.cloned();
             self.websocket_session
                 .set_connection_reused(/*connection_reused*/ false);
         } else {
@@ -1801,6 +1815,7 @@ impl ModelClientSession {
                     auth_context: request_auth_context,
                     request_route_telemetry: RequestRouteTelemetry::for_endpoint(endpoint.path()),
                     endpoint,
+                    auth: client_setup.auth.as_ref(),
                 })
                 .await
             {
@@ -2401,6 +2416,7 @@ struct WebsocketConnectParams<'a> {
     auth_context: AuthRequestTelemetryContext,
     request_route_telemetry: RequestRouteTelemetry,
     endpoint: ResponsesEndpoint,
+    auth: Option<&'a CodexAuth>,
 }
 
 fn emit_auth_recovery_event(
