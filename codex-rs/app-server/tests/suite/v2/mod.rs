@@ -8,6 +8,7 @@ mod app_installed;
 mod app_list;
 mod app_read;
 mod attestation;
+mod auth_reload;
 mod auto_env;
 mod bedrock_setup;
 mod client_metadata;

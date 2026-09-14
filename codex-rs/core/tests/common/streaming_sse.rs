@@ -21,6 +21,7 @@ pub struct StreamingSseChunk {
 pub struct StreamingSseServer {
     uri: String,
     requests: Arc<TokioMutex<Vec<Vec<u8>>>>,
+    request_headers: Arc<TokioMutex<Vec<String>>>,
     request_notify: Arc<Notify>,
     shutdown: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
@@ -33,6 +34,10 @@ impl StreamingSseServer {
 
     pub async fn requests(&self) -> Vec<Vec<u8>> {
         self.requests.lock().await.clone()
+    }
+
+    pub async fn request_headers(&self) -> Vec<String> {
+        self.request_headers.lock().await.clone()
     }
 
     pub async fn wait_for_request_count(&self, count: usize) {
@@ -79,6 +84,8 @@ pub async fn start_streaming_sse_server(
         completions: VecDeque::from(completion_senders),
     }));
     let requests = Arc::new(TokioMutex::new(Vec::new()));
+    let request_headers = Arc::new(TokioMutex::new(Vec::new()));
+    let headers_for_task = Arc::clone(&request_headers);
     let request_notify = Arc::new(Notify::new());
     let requests_for_task = Arc::clone(&requests);
     let request_notify_for_task = Arc::clone(&request_notify);
@@ -92,6 +99,7 @@ pub async fn start_streaming_sse_server(
                     let (mut stream, _) = accept_res.expect("accept streaming SSE connection");
                     let state = Arc::clone(&state);
                     let requests = Arc::clone(&requests_for_task);
+                    let request_headers = Arc::clone(&headers_for_task);
                     let request_notify = Arc::clone(&request_notify_for_task);
                     tokio::spawn(async move {
                         let (request, body_prefix) = read_http_request(&mut stream).await;
@@ -133,6 +141,7 @@ pub async fn start_streaming_sse_server(
                                     return;
                                 }
                             };
+                            request_headers.lock().await.push(request);
                             requests.lock().await.push(body);
                             request_notify.notify_one();
                             let Some((chunks, completion)) = take_next_stream(&state).await else {
@@ -171,6 +180,7 @@ pub async fn start_streaming_sse_server(
         StreamingSseServer {
             uri,
             requests,
+            request_headers,
             request_notify,
             shutdown: shutdown_tx,
             task,

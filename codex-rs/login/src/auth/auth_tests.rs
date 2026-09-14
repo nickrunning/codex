@@ -1435,6 +1435,11 @@ async fn external_auth_keeps_cached_credentials_after_permanent_reload_failure()
 
     assert_eq!(external_auth.resolve_count.load(Ordering::SeqCst), 1);
 
+    let reload = manager.try_reload_from_storage().await.unwrap().unwrap();
+    assert!(!reload.changed);
+    drop(reload);
+    assert_eq!(manager.auth_cached(), Some(auth.clone()));
+
     assert_eq!(manager.auth().await, Some(auth.clone()));
     assert_eq!(external_auth.resolve_count.load(Ordering::SeqCst), 2);
     assert_eq!(
@@ -3069,4 +3074,64 @@ async fn missing_plan_type_maps_to_unknown() {
     .expect("auth available");
 
     pretty_assertions::assert_eq!(auth.account_plan_type(), Some(AccountPlanType::Unknown));
+}
+
+#[tokio::test]
+#[serial(codex_auth_env)]
+async fn codex_auth_equality_distinguishes_different_chatgpt_credentials() {
+    let dir1 = tempdir().unwrap();
+    let dir2 = tempdir().unwrap();
+    let _access_token_guard = remove_access_token_env_var();
+    let _jwt1 = write_auth_file(
+        AuthFileParams {
+            openai_api_key: None,
+            chatgpt_plan_type: Some("plus".to_string()),
+            chatgpt_account_id: Some("acc-1".to_string()),
+        },
+        dir1.path(),
+    )
+    .expect("failed to write auth file 1");
+
+    let _jwt2 = write_auth_file(
+        AuthFileParams {
+            openai_api_key: None,
+            chatgpt_plan_type: Some("plus".to_string()),
+            chatgpt_account_id: Some("acc-2".to_string()),
+        },
+        dir2.path(),
+    )
+    .expect("failed to write auth file 2");
+
+    let auth1 = super::load_auth(
+        dir1.path(),
+        /*enable_codex_api_key_env*/ false,
+        AuthCredentialsStoreMode::File,
+        /*allowed_login_methods*/ None,
+        /*forced_chatgpt_workspace_id*/ None,
+        /*chatgpt_base_url*/ None,
+        AuthKeyringBackendKind::Direct,
+        /*agent_identity_authapi_base_url*/ None,
+        &crate::test_support::transport_default_auth_route_config(),
+    )
+    .await
+    .expect("load auth")
+    .expect("auth available");
+
+    let auth2 = super::load_auth(
+        dir2.path(),
+        /*enable_codex_api_key_env*/ false,
+        AuthCredentialsStoreMode::File,
+        /*allowed_login_methods*/ None,
+        /*forced_chatgpt_workspace_id*/ None,
+        /*chatgpt_base_url*/ None,
+        AuthKeyringBackendKind::Direct,
+        /*agent_identity_authapi_base_url*/ None,
+        &crate::test_support::transport_default_auth_route_config(),
+    )
+    .await
+    .expect("load auth")
+    .expect("auth available");
+
+    assert_eq!(auth1, auth1.clone());
+    assert_ne!(auth1, auth2);
 }

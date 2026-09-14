@@ -145,6 +145,7 @@ pub(crate) struct MessageProcessor {
     turn_cost_worker: Option<TurnCostWorker>,
     skills_watcher: Arc<SkillsWatcher>,
     account_processor: Arc<AccountRequestProcessor>,
+    auth_reloader: Arc<crate::auth_reloader::AuthReloader>,
     apps_processor: AppsRequestProcessor,
     catalog_processor: CatalogRequestProcessor,
     command_exec_processor: CommandExecRequestProcessor,
@@ -388,6 +389,13 @@ impl MessageProcessor {
         );
 
         let pending_thread_unloads = Arc::new(Mutex::new(HashSet::new()));
+        let auth_reloader = crate::auth_reloader::AuthReloader::start(
+            Arc::clone(&auth_manager),
+            Arc::clone(&config),
+            config_manager.clone(),
+            outgoing.clone(),
+            Some(Arc::clone(&thread_manager)),
+        );
         let thread_watch_manager =
             crate::thread_status::ThreadWatchManager::new_with_outgoing(outgoing.clone());
         let thread_list_state_permit = Arc::new(Semaphore::new(/*permits*/ 1));
@@ -501,6 +509,7 @@ impl MessageProcessor {
             Arc::clone(&thread_list_state_permit),
         );
         let thread_processor = ThreadRequestProcessor::new(
+            Arc::clone(&auth_reloader),
             auth_manager.clone(),
             Arc::clone(&thread_manager),
             outgoing.clone(),
@@ -520,6 +529,7 @@ impl MessageProcessor {
             config_warnings,
         );
         let turn_processor = TurnRequestProcessor::new(
+            Arc::clone(&auth_reloader),
             auth_manager,
             Arc::clone(&thread_manager),
             outgoing.clone(),
@@ -584,6 +594,7 @@ impl MessageProcessor {
             turn_cost_worker,
             skills_watcher,
             account_processor,
+            auth_reloader,
             apps_processor,
             catalog_processor,
             command_exec_processor,
@@ -611,6 +622,7 @@ impl MessageProcessor {
     }
 
     pub(crate) fn clear_runtime_references(&self) {
+        self.auth_reloader.shutdown();
         self.account_processor.clear_external_auth();
         self.apps_processor.shutdown();
         self.models_refresh_worker.shutdown();

@@ -631,6 +631,10 @@ impl ModelClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = websocket_session;
     }
 
+    pub(crate) fn reset_cached_websocket_session(&self) {
+        self.store_cached_websocket_session(WebsocketSession::default());
+    }
+
     pub(crate) fn force_http_fallback(
         &self,
         session_telemetry: &SessionTelemetry,
@@ -1524,10 +1528,11 @@ impl ModelClientSession {
             responses_headers,
         } = params;
         let connection_key = ResponsesConnectionKey::new(&api_provider, auth_revision);
+        let auth_changed = self.websocket_session.connection_key.as_ref() != Some(&connection_key);
         let reset_reason = match self.websocket_session.connection.as_ref() {
             Some(_)
                 if self.websocket_session.responses_headers != *responses_headers
-                    || self.websocket_session.connection_key.as_ref() != Some(&connection_key) =>
+                    || auth_changed =>
             {
                 Some("other")
             }
@@ -1538,7 +1543,7 @@ impl ModelClientSession {
         // Resolving an external auth provider can change ownership during client setup.
         let owner_changed = self.websocket_session.auth_owner_generation != auth_owner_generation
             || self.client.auth_owner_generation() != auth_owner_generation;
-        if owner_changed {
+        if owner_changed || auth_changed {
             self.turn_state = Arc::new(OnceLock::new());
         }
 

@@ -1406,6 +1406,21 @@ impl ThreadManager {
         report
     }
 
+    /// Reset cached websocket sessions across all managed live threads without interrupting tasks.
+    pub async fn reset_all_cached_websocket_sessions(&self) {
+        let threads = {
+            let threads = self.state.threads.read().await;
+            threads.values().map(Arc::clone).collect::<Vec<_>>()
+        };
+        for thread in threads {
+            thread
+                .session
+                .services
+                .model_client
+                .reset_cached_websocket_session();
+        }
+    }
+
     /// Fork an existing thread by snapshotting rollout history according to
     /// `snapshot` and starting a new thread with identical configuration
     /// (unless overridden by the caller's options). The new thread has a fresh id.
