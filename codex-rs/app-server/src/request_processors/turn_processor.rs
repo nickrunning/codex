@@ -74,6 +74,7 @@ fn validate_response_item_image_urls(items: &[ResponseItem]) -> Result<(), JSONR
 
 #[derive(Clone)]
 pub(crate) struct TurnRequestProcessor {
+    auth_reloader: Arc<crate::auth_reloader::AuthReloader>,
     agent_runner: AgentRunner,
     auth_manager: Arc<AuthManager>,
     thread_manager: Arc<ThreadManager>,
@@ -138,6 +139,7 @@ struct ThreadSettingsBuildParams {
 impl TurnRequestProcessor {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
+        auth_reloader: Arc<crate::auth_reloader::AuthReloader>,
         auth_manager: Arc<AuthManager>,
         thread_manager: Arc<ThreadManager>,
         outgoing: Arc<OutgoingMessageSender>,
@@ -154,6 +156,7 @@ impl TurnRequestProcessor {
         let agent_runner = AgentRunner::new(Arc::downgrade(&thread_manager));
         Self {
             agent_runner,
+            auth_reloader,
             auth_manager,
             thread_manager,
             outgoing,
@@ -531,6 +534,8 @@ impl TurnRequestProcessor {
                 })?;
         self.ensure_direct_input_allowed(&request_id, thread.as_ref())
             .await?;
+        self.auth_reloader.reload().await;
+        let _auth_guard = self.auth_manager.retain_auth_for_turn().await;
         self.config_manager
             .check_thread_model_provider(thread.config().await.as_ref())
             .await

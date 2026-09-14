@@ -751,6 +751,81 @@ async fn turn_start_steers_active_turn_and_returns_active_turn_id() -> Result<()
 }
 
 #[tokio::test]
+async fn turn_start_reloads_external_auth_before_idle_turn() -> Result<()> {
+    let responses = vec![create_final_assistant_message_sse_response("Done")?];
+    let server = create_mock_responses_server_sequence_unchecked(responses).await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri())
+        .with_provider_name("OpenAI")
+        .with_provider_config("requires_openai_auth = true\nsupports_websockets = false")
+        .with_root_config("cli_auth_credentials_store = \"file\"")
+        .write(codex_home.path())?;
+    write_chatgpt_auth(
+        codex_home.path(),
+        ChatGptAuthFixture::new("chatgpt-initial-token")
+            .account_id("account-a")
+            .chatgpt_account_id("account-a")
+            .chatgpt_user_id("user-a"),
+        AuthCredentialsStoreMode::File,
+    )?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = mcp
+        .start_thread(ThreadStartParams {
+            model: Some("mock-model".to_string()),
+            ..Default::default()
+        })
+        .await?;
+
+    write_chatgpt_auth(
+        codex_home.path(),
+        ChatGptAuthFixture::new("chatgpt-switched-token")
+            .account_id("account-b")
+            .chatgpt_account_id("account-b")
+            .chatgpt_user_id("user-b"),
+        AuthCredentialsStoreMode::File,
+    )?;
+
+    let _: TurnStartResponse = mcp
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id,
+                input: vec![V2UserInput::Text {
+                    text: "use switched auth".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+
+    let request = server
+        .received_requests()
+        .await
+        .context("failed to fetch received requests")?
+        .into_iter()
+        .find(|request| request.url.path().ends_with("/responses"))
+        .context("expected model request")?;
+    assert_eq!(
+        request
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer chatgpt-switched-token")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn turn_start_additional_context_flows_to_model_input() -> Result<()> {
     let responses = vec![create_final_assistant_message_sse_response("Done")?];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;
