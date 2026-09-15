@@ -35,6 +35,18 @@ curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_INSTALLER_USE_RELEASES_O
 $env:CODEX_INSTALLER_USE_RELEASES_OPENAI_COM='false'; irm https://chatgpt.com/codex/install.ps1 | iex
 ```
 
+Forks that publish the Linux package with the repository's
+`personal-linux-release` workflow can install from their own GitHub Release:
+
+```shell
+curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh
+```
+
+The workflow embeds its repository name in the release copy of the installer.
+The source installer can target another GitHub repository with
+`CODEX_GITHUB_REPOSITORY=OWNER/REPO` and uses GitHub Releases automatically for
+custom repositories.
+
 Codex CLI can also be installed via the following package managers:
 
 ```shell

@@ -65,6 +65,22 @@ class InstallShTest(unittest.TestCase):
         )
         self.assertIn(f"Resolved version: {version}", result.stdout)
 
+    def test_mod_release_is_valid(self) -> None:
+        version = "0.145.0-mod.1"
+        result, requests = run_installer(version)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(
+            requests,
+            [
+                "https://api.github.com/repos/openai/codex/releases/tags/"
+                f"rust-v{version}",
+                "https://github.com/openai/codex/releases/download/"
+                f"rust-v{version}/codex-package_SHA256SUMS",
+            ],
+        )
+        self.assertIn(f"Resolved version: {version}", result.stdout)
+
     def test_latest_release_reuses_version_metadata(self) -> None:
         result, requests = run_installer("latest")
 
@@ -73,6 +89,23 @@ class InstallShTest(unittest.TestCase):
             requests,
             [
                 "https://api.github.com/repos/openai/codex/releases/latest",
+                "https://github.com/openai/codex/releases/download/"
+                f"rust-v{VERSION}/codex-package_SHA256SUMS",
+            ],
+        )
+        self.assertIn(f"Resolved version: {VERSION}", result.stdout)
+
+    def test_latest_release_falls_back_when_releases_latest_fails(self) -> None:
+        result, requests = run_installer("latest", github_latest_failure=True)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(
+            requests,
+            [
+                "https://api.github.com/repos/openai/codex/releases/latest",
+                "https://api.github.com/repos/openai/codex/releases?per_page=1",
+                "https://api.github.com/repos/openai/codex/releases/tags/"
+                f"rust-v{VERSION}",
                 "https://github.com/openai/codex/releases/download/"
                 f"rust-v{VERSION}/codex-package_SHA256SUMS",
             ],
@@ -697,6 +730,7 @@ class InstallShTest(unittest.TestCase):
 def run_installer(
     release: str,
     *,
+    github_latest_failure: bool = False,
     metadata_failure: bool = False,
     metadata_json: str | None = None,
     use_mirror: bool | None = False,
@@ -705,6 +739,7 @@ def run_installer(
         return run_installer_in(
             Path(temp_dir),
             release,
+            github_latest_failure=github_latest_failure,
             metadata_failure=metadata_failure,
             metadata_json=metadata_json,
             use_mirror=use_mirror,
@@ -715,6 +750,7 @@ def run_installer_in(
     root: Path,
     release: str,
     *,
+    github_latest_failure: bool = False,
     metadata_failure: bool = False,
     metadata_json: str | None = None,
     releases_metadata_json: str | None = None,
@@ -754,6 +790,16 @@ def run_installer_in(
             printf '%s\n' "$url" >>"$CODEX_TEST_REQUEST_LOG"
 
             case "$url" in
+              https://api.github.com/repos/*/releases/latest)
+                if [ "$CODEX_TEST_METADATA_FAILURE" = "1" ] || [ "$CODEX_TEST_GITHUB_LATEST_FAILURE" = "1" ]; then
+                  echo "curl: (22) The requested URL returned error: 404" >&2
+                  exit 22
+                fi
+                printf '%s\n' "$CODEX_TEST_METADATA_JSON"
+                ;;
+              https://api.github.com/repos/*/releases?per_page=1)
+                printf '[{"tag_name": "rust-v%s"}]\n' "$CODEX_TEST_VERSION"
+                ;;
               https://api.github.com/*)
                 if [ "$CODEX_TEST_METADATA_FAILURE" = "1" ]; then
                   echo "curl: (22) The requested URL returned error: 403" >&2
@@ -884,6 +930,8 @@ def run_installer_in(
             ),
             "CODEX_TEST_RELEASES_MODE": releases_mode,
             "CODEX_TEST_REQUEST_LOG": str(request_log),
+            "CODEX_TEST_GITHUB_LATEST_FAILURE": "1" if github_latest_failure else "0",
+            "CODEX_TEST_VERSION": VERSION,
             "HOME": str(home),
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "SHELL": "/bin/sh",
