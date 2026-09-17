@@ -1750,6 +1750,16 @@ async fn rate_limit_switch_prompt_respects_hidden_notice() {
 }
 
 #[tokio::test]
+async fn rate_limit_warnings_respect_hidden_notice() {
+    let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5")).await;
+    chat.has_chatgpt_account = true;
+    chat.local_settings.notices.hide_rate_limit_warnings = Some(true);
+
+    chat.on_rate_limit_snapshot(Some(snapshot(/*percent*/ 95.0)));
+    assert!(drain_insert_history(&mut rx).is_empty());
+}
+
+#[tokio::test]
 async fn rate_limit_switch_prompt_defers_until_task_complete() {
     let (mut chat, _, _) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.has_chatgpt_account = true;

@@ -324,7 +324,7 @@ impl ChatWidget {
             }
             let should_warn_about_rate_limit_usage = is_codex_limit && !has_workspace_credits;
             let warnings = if should_warn_about_rate_limit_usage {
-                self.rate_limit_warnings.take_warnings(
+                let warnings = self.rate_limit_warnings.take_warnings(
                     self.plan_type,
                     snapshot
                         .secondary
@@ -342,7 +342,12 @@ impl ChatWidget {
                         .primary
                         .as_ref()
                         .and_then(|window| window.window_duration_mins),
-                )
+                );
+                if self.rate_limit_warnings_hidden() {
+                    Vec::new()
+                } else {
+                    warnings
+                }
             } else {
                 vec![]
             };
@@ -428,6 +433,13 @@ impl ChatWidget {
         self.local_settings
             .notices
             .hide_rate_limit_model_nudge
+            .unwrap_or(false)
+    }
+
+    fn rate_limit_warnings_hidden(&self) -> bool {
+        self.local_settings
+            .notices
+            .hide_rate_limit_warnings
             .unwrap_or(false)
     }
 
