@@ -2701,6 +2701,10 @@
           "description": "Tracks whether the user opted out of the rate limit model switch reminder.",
           "type": "boolean"
         },
+        "hide_rate_limit_warnings": {
+          "description": "Tracks whether rate limit warnings in chat history should be hidden.",
+          "type": "boolean"
+        },
         "hide_world_writable_warning": {
           "description": "Tracks whether the user has acknowledged the Windows world-writable directories warning.",
           "type": "boolean"
