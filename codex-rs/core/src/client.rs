@@ -3454,6 +3454,7 @@ where
                     Ok(ResponseEvent::OutputItemDone(item))
                 }
                 Ok(ResponseEvent::Completed {
+                    hook_metadata,
                     interrupted,
                     response_id,
                     token_usage,
@@ -3480,6 +3481,7 @@ where
                     }
                     items_added = Vec::new();
                     Ok(ResponseEvent::Completed {
+                        hook_metadata,
                         interrupted,
                         response_id,
                         token_usage,

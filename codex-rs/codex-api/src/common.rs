@@ -219,6 +219,7 @@ pub enum ResponseEvent {
     /// client should not re-estimate them.
     ServerReasoningIncluded(bool),
     Completed {
+        hook_metadata: Option<Box<serde_json::Value>>,
         /// The provider reported `response.incomplete` with reason `interrupted`.
         interrupted: bool,
         response_id: String,
