@@ -1099,6 +1099,7 @@ async fn run_websocket_response_stream(
 ) -> Result<(), ApiError> {
     let mut last_server_model: Option<String> = None;
     let mut safety_buffering_treatment = SafetyBufferingTreatment::default();
+    let mut health = None;
     if matches!(
         interrupt.clone().now_or_never(),
         Some(ResponseInterrupt::Cancel { .. })
@@ -1231,6 +1232,16 @@ async fn run_websocket_response_stream(
                     text.as_str(),
                     timing_log_context,
                 );
+                // Per-response metadata only. Never reuse the upgrade response.
+                if event.kind() == "codex.response.metadata"
+                    && let Some(headers) = event.headers.as_ref().and_then(Value::as_object)
+                {
+                    let headers = json_headers_to_http_headers(headers);
+                    if !headers.is_empty() {
+                        let present = treatment_from_headers(&headers).is_some();
+                        health = Some(health.unwrap_or(false) || present);
+                    }
+                }
                 if event.kind() == "codex.response.metadata"
                     && let Some(etag) =
                         event
@@ -1274,6 +1285,7 @@ async fn run_websocket_response_stream(
                         } = &mut event
                         {
                             *engine_timing = engine_timing_tracker.take_for_response(response_id);
+                            crate::model_health::record(health);
                             *completion = Some(event);
                             Ok(None)
                         } else {

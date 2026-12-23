@@ -65,8 +65,9 @@ pub fn spawn_response_stream(
     let upstream_request_id = CodexHeaderMap::from_http(&stream_response.headers)
         .preferred_request_id()
         .map(str::to_string);
-    let safety_buffering_treatment =
-        treatment_from_headers(&stream_response.headers).unwrap_or_default();
+    let treatment = treatment_from_headers(&stream_response.headers);
+    let health = (!stream_response.headers.is_empty()).then_some(treatment.is_some());
+    let safety_buffering_treatment = treatment.unwrap_or_default();
     let chunked = stream_response
         .headers
         .get(TRANSFER_ENCODING)
@@ -101,6 +102,7 @@ pub fn spawn_response_stream(
             idle_timeout,
             telemetry,
             safety_buffering_treatment,
+            health,
             chunked,
         )
         .await;
@@ -624,6 +626,7 @@ pub async fn process_sse(
         idle_timeout,
         telemetry,
         SafetyBufferingTreatment::default(),
+        None,
         /*chunked*/ false,
     )
     .await;
@@ -635,6 +638,7 @@ async fn process_sse_with_treatment(
     idle_timeout: Duration,
     telemetry: Option<Arc<dyn SseTelemetry>>,
     safety_buffering_treatment: SafetyBufferingTreatment,
+    health: Option<bool>,
     chunked: bool,
 ) {
     let mut stream = (&mut body).eventsource();
@@ -715,6 +719,9 @@ async fn process_sse_with_treatment(
         match process_responses_event(event) {
             Ok(Some(event)) => {
                 let is_completed = matches!(event, ResponseEvent::Completed { .. });
+                if is_completed {
+                    crate::model_health::record(health);
+                }
                 if tx_event.send(Ok(event)).await.is_err() {
                     return;
                 }

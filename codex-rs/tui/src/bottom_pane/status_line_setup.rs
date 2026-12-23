@@ -59,6 +59,10 @@ pub(crate) enum StatusLineItem {
     #[strum(to_string = "model", serialize = "model-name")]
     ModelName,
 
+    #[strum(to_string = "model-health-10")]
+    ModelHealth10,
+    #[strum(to_string = "model-health-20")]
+    ModelHealth20,
     /// Model name with reasoning level and processing tier.
     ModelWithReasoning,
 
@@ -179,6 +183,8 @@ impl StatusLineItem {
     /// User-visible description shown in the popup.
     pub(crate) fn description(self) -> &'static str {
         match self {
+            StatusLineItem::ModelHealth10 => "Buffering headers, last 10 responses (× both missing, ? unknown)",
+            StatusLineItem::ModelHealth20 => "Buffering headers, last 20 responses (× both missing, ? unknown)",
             StatusLineItem::ModelName => "Current model name",
             StatusLineItem::ModelWithReasoning => "Current model name with reasoning level",
             StatusLineItem::Reasoning => "Current reasoning level",
@@ -243,6 +249,8 @@ impl StatusLineItem {
 
     pub(crate) fn preview_item(self) -> StatusSurfacePreviewItem {
         match self {
+            StatusLineItem::ModelHealth10 => StatusSurfacePreviewItem::ModelHealth10,
+            StatusLineItem::ModelHealth20 => StatusSurfacePreviewItem::ModelHealth20,
             StatusLineItem::ModelName => StatusSurfacePreviewItem::Model,
             StatusLineItem::ModelWithReasoning => StatusSurfacePreviewItem::ModelWithReasoning,
             StatusLineItem::Reasoning => StatusSurfacePreviewItem::Reasoning,

@@ -52,6 +52,8 @@ impl StatusLineAccent {
     fn for_item(item: StatusLineItem) -> Self {
         match item {
             StatusLineItem::ModelName
+            | StatusLineItem::ModelHealth10
+            | StatusLineItem::ModelHealth20
             | StatusLineItem::ModelWithReasoning
             | StatusLineItem::Provider
             | StatusLineItem::Reasoning => Self::Model,

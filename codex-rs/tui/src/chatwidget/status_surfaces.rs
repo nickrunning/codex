@@ -839,6 +839,8 @@ impl ChatWidget {
     /// git metadata.
     pub(super) fn status_line_value_for_item(&mut self, item: StatusLineItem) -> Option<String> {
         match item {
+            StatusLineItem::ModelHealth10 => Some(codex_api::model_health::status(10)),
+            StatusLineItem::ModelHealth20 => Some(codex_api::model_health::status(20)),
             StatusLineItem::ModelName => Some(self.status_model_display_name()),
             StatusLineItem::ModelWithReasoning => {
                 let service_tier = self.processing_tier_display_name().map(str::to_lowercase);
@@ -1005,6 +1007,8 @@ impl ChatWidget {
             StatusSurfacePreviewItem::Daybreak => StatusLineItem::Daybreak,
             StatusSurfacePreviewItem::RawOutput => StatusLineItem::RawOutput,
             StatusSurfacePreviewItem::WorkspaceHeadline => StatusLineItem::WorkspaceHeadline,
+            StatusSurfacePreviewItem::ModelHealth10 => StatusLineItem::ModelHealth10,
+            StatusSurfacePreviewItem::ModelHealth20 => StatusLineItem::ModelHealth20,
             StatusSurfacePreviewItem::Model => StatusLineItem::ModelName,
             StatusSurfacePreviewItem::ModelWithReasoning => StatusLineItem::ModelWithReasoning,
             StatusSurfacePreviewItem::Reasoning => StatusLineItem::Reasoning,

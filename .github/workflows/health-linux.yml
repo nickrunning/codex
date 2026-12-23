@@ -1,0 +1,89 @@
+name: Codex Health Linux x64
+on:
+  push:
+    branches: ['mod/health-0.180.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codex-health-linux
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'nickrunning/codex' && github.ref == 'refs/heads/mod/health-0.180.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 280
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      CODEX_REPO_ROOT: ${{ github.workspace }}
+      CODEX_MUSL_RELEASE_LINK_FLAGS: '1'
+      AWS_LC_SYS_NO_JITTER_ENTROPY: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.14.0
+          use-cache: false
+      - run: bash .github/scripts/install-musl-build-tools.sh
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-unknown-linux-musl
+      - run: python3 .github/scripts/prebuilt_v8_source.py
+      - name: Test and build
+        working-directory: codex-rs
+        run: |
+          set -euo pipefail
+          export STABLE_GIT_COMMIT=$GITHUB_SHA
+          rustc --edition 2024 --test codex-api/src/model_health.rs -o /tmp/health-test
+          /tmp/health-test
+          cargo build --locked --release --target "$TARGET" --bin bwrap
+          dir="target/$TARGET/release"
+          strip --strip-debug --strip-unneeded "$dir/bwrap"
+          export CODEX_BWRAP_SHA256=$(sha256sum "$dir/bwrap" | cut -d' ' -f1)
+          cargo build --locked --release --target "$TARGET" --bin codex --bin codex-exec-server --bin codex-code-mode-host
+          strip "$dir"/{codex,codex-exec-server,codex-code-mode-host}
+      - name: Package and smoke test
+        run: |
+          set -euo pipefail
+          dir="codex-rs/target/$TARGET/release"
+          mkdir dist
+          python3 scripts/build_codex_package.py --target "$TARGET" --variant codex --cargo-profile release \
+            --entrypoint-bin "$dir/codex" --bwrap-bin "$dir/bwrap" --exec-server-bin "$dir/codex-exec-server" \
+            --code-mode-host-bin "$dir/codex-code-mode-host" --package-dir "$RUNNER_TEMP/health-package"
+          cp LICENSE NOTICE HEALTH.md "$RUNNER_TEMP/health-package/"
+          "$RUNNER_TEMP/health-package/bin/codex" --version
+          cp health-mod/install.sh dist/
+          cd dist
+          tar -czf codex-health-linux-x64.tar.gz -C "$RUNNER_TEMP/health-package" .
+          sha256sum codex-health-linux-x64.tar.gz > codex-health-linux-x64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health
+          path: dist/
+          compression-level: 0
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: health
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c codex-health-linux-x64.tar.gz.sha256
+          gh release create "health-v0.180.0-r$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Codex Health 0.180.0 r$GITHUB_RUN_NUMBER · Linux x64" --notes "Unofficial Codex fork. Select model-health-10 or model-health-20 in /statusline. Header absence is a heuristic only." *

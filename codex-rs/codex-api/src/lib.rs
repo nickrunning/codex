@@ -8,6 +8,7 @@ pub(crate) mod files;
 pub use engine_timing::ResponseEngineDurations;
 pub use engine_timing::ResponseEngineTiming;
 mod guardian_assessment;
+pub mod model_health;
 pub(crate) mod images;
 pub(crate) mod provider;
 pub(crate) mod rate_limits;
