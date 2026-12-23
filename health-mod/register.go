@@ -51,10 +51,12 @@ func editConfig(data []byte, exe string, add bool) ([]byte, error) {
 	}
 	text := string(data)
 	if add {
-		if cfg["hooks"] != nil {
-			return nil, fmt.Errorf("inline hooks already configured: merge the PostModelRequest handler manually to avoid shadowing hooks.json")
-		}
 		if strings.Contains(text, marker) {
+			servers, _ := cfg["mcp_servers"].(M)
+			prior, _ := servers["codex-health"].(M)
+			if prior["command"] != exe {
+				return nil, fmt.Errorf("existing monitor installed at another path; uninstall it before relocating")
+			}
 			return data, nil
 		}
 		servers, _ := cfg["mcp_servers"].(M)
@@ -162,9 +164,36 @@ func register(add bool) error {
 	if e != nil {
 		return e
 	}
-	nh, e := editHooks(h, "CODEX_HOME="+shell(home)+" "+shell(exe)+" collect", add)
-	if e != nil {
+	nh := h
+	command := "CODEX_HOME=" + shell(home) + " " + shell(exe) + " collect"
+	var original M
+	if e = toml.Unmarshal(c, &original); e != nil {
 		return e
+	}
+	inline := false
+	events, _ := original["hooks"].(M)
+	for key := range events {
+		if key != "state" {
+			inline = true
+		}
+	}
+	const hookBegin = "# codex-health handler begin"
+	if inline {
+		if add && !bytes.Contains(c, []byte(hookBegin)) {
+			encoded, _ := json.Marshal(command)
+			nc = append(nc, []byte("\n"+hookBegin+"\n[[hooks.PostModelRequest]]\nhooks = [{type = \"command\", command = "+string(encoded)+", async = true}]\n# codex-health handler end\n")...)
+		} else if !add {
+			nc = regexp.MustCompile(`(?ms)^# codex-health handler begin\n.*?^# codex-health handler end\n?`).ReplaceAll(nc, nil)
+		}
+		var checked M
+		if e = toml.Unmarshal(nc, &checked); e != nil {
+			return fmt.Errorf("cannot safely extend inline hooks: %w", e)
+		}
+	} else {
+		nh, e = editHooks(h, command, add)
+		if e != nil {
+			return e
+		}
 	}
 	if bytes.Equal(c, nc) && bytes.Equal(h, nh) {
 		return nil
@@ -182,7 +211,10 @@ func register(add bool) error {
 	if e = save(cp, nc); e != nil {
 		return e
 	}
-	if e = save(hp, nh); e != nil {
+	if !bytes.Equal(h, nh) {
+		e = save(hp, nh)
+	}
+	if e != nil {
 		_ = save(cp, c)
 		return e
 	}

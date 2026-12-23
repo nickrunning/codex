@@ -11,7 +11,7 @@ import (
 func TestRegister(t *testing.T) {
 	home = t.TempDir()
 	exe := "/tmp/user's data/codex-health"
-	old := "# preserved\n[tui]\nstatus_line = ['model']\n[mcp_servers.other]\ncommand='other'\n"
+	old := "# preserved\n[hooks.state.example]\nenabled = true\n[tui]\nstatus_line = ['model']\n[mcp_servers.other]\ncommand='other'\n"
 	data, err := editConfig([]byte(old), exe, true)
 	if err != nil {
 		t.Fatal(err)
@@ -83,5 +83,23 @@ func TestCollector(t *testing.T) {
 	}
 	if rpc(db, []byte(`{"method":"notifications/initialized"}`)) != nil {
 		t.Fatal("notifications must have no reply")
+	}
+}
+
+func TestInstallInline(t *testing.T) {
+	home = t.TempDir()
+	dir = home + "/codex-health"
+	p := home + "/config.toml"
+	if e := save(p, []byte("[[hooks.Stop]]\nhooks = [{type='command',command='existing'}]\n")); e != nil {
+		t.Fatal(e)
+	}
+	for _, add := range []bool{true, true, false} {
+		if e := register(add); e != nil {
+			t.Fatal(e)
+		}
+		b, e := read(p)
+		if e != nil || !strings.Contains(string(b), "existing") || strings.Count(string(b), "[[hooks.PostModelRequest]]") != map[bool]int{true: 1, false: 0}[add] {
+			t.Fatal(string(b), e)
+		}
 	}
 }
