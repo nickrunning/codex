@@ -45,7 +45,8 @@ jobs:
           export STABLE_GIT_COMMIT=$GITHUB_SHA
           rustc --edition 2024 --test codex-api/src/model_health.rs -o /tmp/health-test
           /tmp/health-test
-          cargo build --locked --release --target "$TARGET" --bin bwrap
+          # Upstream release tags bump workspace.version but keep local lock entries at 0.0.0.
+          cargo build --release --target "$TARGET" --bin bwrap
           dir="target/$TARGET/release"
           strip --strip-debug --strip-unneeded "$dir/bwrap"
           export CODEX_BWRAP_SHA256=$(sha256sum "$dir/bwrap" | cut -d' ' -f1)
