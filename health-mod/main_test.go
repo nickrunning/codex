@@ -103,3 +103,16 @@ func TestInstallInline(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustStateAfterInstall(t *testing.T) {
+	home = t.TempDir()
+	b, e := editConfig(nil, "/tmp/example", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := strings.Replace(string(b), "# codex-health mcp end", "\n[hooks.state.other]\nenabled = true\n# codex-health mcp end", 1)
+	result, e := editConfig([]byte(s), "/tmp/example", false)
+	if e != nil || !strings.Contains(string(result), "[hooks.state.other]") || strings.Contains(string(result), "mcp_servers.codex-health") {
+		t.Fatal(string(result), e)
+	}
+}

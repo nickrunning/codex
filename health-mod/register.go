@@ -81,7 +81,11 @@ func editConfig(data []byte, exe string, add bool) ([]byte, error) {
 		text += "\n" + marker + "\n[mcp_servers.codex-health]\n" + strings.Replace(string(block), "[env]\n", "[mcp_servers.codex-health.env]\n", 1) + "# codex-health mcp end\n"
 	} else {
 		text = strings.Replace(text, provider+"\n", "", 1)
-		text = regexp.MustCompile(`(?ms)^# codex-health mcp begin\n.*?^# codex-health mcp end\n?`).ReplaceAllString(text, "")
+		text = regexp.MustCompile(`(?m)^# codex-health mcp begin\n\[mcp_servers\.codex-health\]\nargs = [^\n]+\ncommand = [^\n]+\n\n\[mcp_servers\.codex-health\.env\]\nCODEX_HOME = [^\n]+\n`).ReplaceAllString(text, "")
+		if strings.Contains(text, marker) {
+			return nil, fmt.Errorf("MCP block was edited, refusing to delete unrelated settings")
+		}
+		text = strings.Replace(text, "# codex-health mcp end\n", "", 1)
 	}
 	var checked M
 	if e := toml.Unmarshal([]byte(text), &checked); e != nil {
@@ -183,7 +187,11 @@ func register(add bool) error {
 			encoded, _ := json.Marshal(command)
 			nc = append(nc, []byte("\n"+hookBegin+"\n[[hooks.PostModelRequest]]\nhooks = [{type = \"command\", command = "+string(encoded)+", async = true}]\n# codex-health handler end\n")...)
 		} else if !add {
-			nc = regexp.MustCompile(`(?ms)^# codex-health handler begin\n.*?^# codex-health handler end\n?`).ReplaceAll(nc, nil)
+			nc = regexp.MustCompile(`(?m)^# codex-health handler begin\n\[\[hooks\.PostModelRequest\]\]\nhooks = [^\n]+\n`).ReplaceAll(nc, nil)
+			if bytes.Contains(nc, []byte(hookBegin)) {
+				return fmt.Errorf("hook block changed, inspect config.toml")
+			}
+			nc = bytes.Replace(nc, []byte("# codex-health handler end\n"), nil, 1)
 		}
 		var checked M
 		if e = toml.Unmarshal(nc, &checked); e != nil {

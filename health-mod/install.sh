@@ -43,15 +43,21 @@ chmod 755 "$stage/codex"
 "$stage/codex" --version
 for name in codex-health codex; do
   [[ ! -d "$bin/$name" ]]
-  if [[ -e "$bin/$name" || -L "$bin/$name" ]]; then
+  if [[ -e "$bin/$name" || -L "$bin/$name" ]] && ! cmp -s "$bin/$name" "$stage/$name"; then
     cp -P "$bin/$name" "$stage/$name.previous"
     mv -Tf "$stage/$name.previous" "$bin/$name.previous"
   fi
 done
-mv -Tf "$stage/codex-health" "$bin/codex-health"
+changed=0
+if ! cmp -s "$stage/codex-health" "$bin/codex-health"; then
+  mv -Tf "$stage/codex-health" "$bin/codex-health"
+  changed=1
+fi
 if ! "$bin/codex-health" install; then
-  rm -f "$bin/codex-health"
+  if (( changed )); then
+    rm -f "$bin/codex-health"
   if [[ -e "$bin/codex-health.previous" || -L "$bin/codex-health.previous" ]]; then mv -Tf "$bin/codex-health.previous" "$bin/codex-health"; fi
+  fi
   exit 1
 fi
 mv -Tf "$stage/codex" "$bin/codex"
