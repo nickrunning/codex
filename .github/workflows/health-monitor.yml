@@ -1,0 +1,49 @@
+name: Codex Health external monitor
+on:
+  push:
+    branches: ['mod/response-hooks']
+    paths: ['health-mod/**', '.github/workflows/health-monitor.yml']
+permissions:
+  contents: read
+jobs:
+  monitor:
+    if: github.repository == 'nickrunning/codex'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: health-mod/go.mod
+          cache-dependency-path: health-mod/go.sum
+      - working-directory: health-mod
+        run: |
+          set -euo pipefail
+          bash -n install.sh
+          go mod verify
+          go test -race ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o codex-health-linux-x64 .
+          sha256sum codex-health-linux-x64 > codex-health-linux-x64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monitor
+          path: |
+            health-mod/codex-health-linux-x64*
+            health-mod/install.sh
+  release:
+    needs: monitor
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: monitor
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c codex-health-linux-x64.sha256
+          gh release create "monitor-v1.0.0-r$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Codex Health monitor r$GITHUB_RUN_NUMBER · Linux x64" --notes "External Go PostModelRequest collector and MCP status line. install.sh installs the hooks CLI and monitor together. Review the command in /hooks." *
