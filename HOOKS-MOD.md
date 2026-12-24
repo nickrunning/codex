@@ -14,6 +14,16 @@ type -a codex
 codex
 ```
 
+### 指定核心版本
+
+不带参数时选择版本号最高的 Mod 核心。以下命令选择 0.177.4 的最新修订，找不到时停止安装。每次更新或切换时都要指定目标版本。监测程序仍默认使用最新版。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nickrunning/codex/mod/response-hooks/health-mod/install.sh | bash -s -- 0.177.4
+```
+
+也接受 `--version 0.177.4` 或完整标签（例如 `hooks-v0.180.0-r1`），命令行参数优先于 CODEX_HOOKS_TAG。切回 0.180.0 时把末尾的版本号改成 0.180.0。按版本号查找只覆盖最近 100 个 Release，完整标签可直接下载。各版本独立存放，共用命令入口、配置和历史。不会切换已运行的 Daemon，需要单独验证当前 CLI 时使用 `codex --no-daemon`。
+
 首次启动时，在启动提示或 /hooks 里审核新加的 codex-health collect 命令。安装器不会替你信任 Hook。默认只注册 Hook。安装和更新均保留现有状态栏配置及 MCP 注册。使用内联 TOML Hook 时，只追加缺少的 Hook 配置。旧版若已启用 MCP，升级后仍会保留。
 
 ## 可选 MCP

@@ -11,13 +11,35 @@ tmp=$(mktemp -d "$root/.stage.XXXXXXXX")
 stage=$(mktemp -d "$bin/.hooks.XXXXXXXX")
 trap 'rm -rf "$tmp" "$stage"' EXIT
 get() { curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$1" -o "$2"; }
-get "https://api.github.com/repos/$repo/releases?per_page=100" "$tmp/list"
-latest() {
-  grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"'"$1"'[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+"' "$tmp/list" | cut -d '"' -f4 | sort -V | tail -1 || true
-}
-core=${CODEX_HOOKS_TAG:-$(latest hooks-v)}
-helper=${CODEX_MONITOR_TAG:-$(latest monitor-v)}
-[[ "$core" =~ ^hooks-v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ && "$helper" =~ ^monitor-v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ ]] || { echo 'Missing published hooks or monitor release' >&2; exit 1; }
+usage() { echo "Usage: bash install.sh [--version] [0.177.4 | hooks-v0.177.4-r2 | latest]" >&2; }
+case ${1:-} in
+  -h|--help) usage; exit 0 ;;
+  --version) [[ $# == 2 && -n $2 ]] || { usage; exit 2; }; shift ;;
+  --version=*) [[ $# == 1 && -n ${1#*=} ]] || { usage; exit 2; }; set -- "${1#*=}" ;;
+esac
+(( $# <= 1 )) || { usage; exit 2; }
+want=${1-${CODEX_HOOKS_TAG:-latest}}
+semver='[0-9]+\.[0-9]+\.[0-9]+'
+if [[ $want =~ ^hooks-v${semver}-r[0-9]+$ ]]; then
+  core=$want
+elif [[ $want == latest || $want =~ ^v?${semver}$ ]]; then
+  core=
+else
+  usage; exit 2
+fi
+helper=${CODEX_MONITOR_TAG:-}
+if [[ -z $core || -z $helper ]]; then
+  get "https://api.github.com/repos/$repo/releases?per_page=100" "$tmp/list"
+  grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"(hooks|monitor)-v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+"' "$tmp/list" | cut -d '"' -f4 | sort -V > "$tmp/tags" || true
+  if [[ -z $core ]]; then
+    prefix=hooks-v
+    if [[ $want != latest ]]; then prefix="hooks-v${want#v}-r"; fi
+    core=$(awk -v prefix="$prefix" 'index($0,prefix)==1 {tag=$0} END {print tag}' "$tmp/tags")
+  fi
+  if [[ -z $helper ]]; then helper=$(awk '/^monitor-v/ {tag=$0} END {print tag}' "$tmp/tags"); fi
+fi
+[[ $core =~ ^hooks-v${semver}-r[0-9]+$ ]] || { echo "No matching hooks release for $want. Use an exact hooks-vX.Y.Z-rN tag for older releases." >&2; exit 1; }
+[[ $helper =~ ^monitor-v${semver}-r[0-9]+$ ]] || { echo 'Missing monitor release' >&2; exit 1; }
 download(){
   local url=https://github.com/$repo/releases/download/$1 name=$2 digest asset
   get "$url/$name" "$tmp/$name"
