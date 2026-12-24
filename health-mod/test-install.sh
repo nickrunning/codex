@@ -13,6 +13,12 @@ cat >"$tmp/curl" <<'CURL'
 #!/usr/bin/env bash
 set -eu
 while [[ "$1" != -o ]]; do url=$1; shift; done
+echo "$url" >> "$HOME/requests"
+if [[ "$url" == *per_page* && ${FAIL_LIST:-0} == 1 ]]; then
+  echo 'curl: (22) HTTP 403' >&2
+  exit 22
+fi
+if [[ "$url" == */codex-health-linux-x64 && ${FAIL_ASSET:-0} == 1 ]]; then exit 22; fi
 case "$url" in
   *per_page*) echo '[{"tag_name":"hooks-v0.177.4-r10"},{"tag_name":"hooks-v0.180.0-r1"},{"tag_name":"hooks-v0.177.4-r2"},{"tag_name":"monitor-v1.1.0-r4"}]' > "$2" ;;
   */codex-hooks-linux-x64.tar.gz)
@@ -38,3 +44,14 @@ check hooks-v0.177.4-r2 --version hooks-v0.177.4-r2
 check hooks-v0.177.4-r10 --version=0.177.4
 if bash install.sh 0.177.5 || bash install.sh --version || bash install.sh bad; then exit 1; fi
 [[ $("$CODEX_BIN_DIR/codex" --version) == hooks-v0.177.4-r10 ]]
+
+export FAIL_LIST=1
+check hooks-v0.177.4-r2 0.177.4
+grep -q '/monitor-v1.1.0-r5/codex-health-linux-x64$' "$tmp/requests"
+if bash install.sh 0.177.5; then exit 1; fi
+: > "$tmp/requests"
+CODEX_MONITOR_TAG=monitor-v1.1.0-r5 check hooks-v0.177.4-r2 hooks-v0.177.4-r2
+if grep -q 'api.github.com' "$tmp/requests"; then exit 1; fi
+if FAIL_ASSET=1 bash install.sh 0.180.0 2>"$tmp/err"; then exit 1; fi
+grep -F 'https://github.com/nickrunning/codex/releases/download/monitor-v1.1.0-r5/codex-health-linux-x64' "$tmp/err"
+[[ $("$CODEX_BIN_DIR/codex" --version) == hooks-v0.177.4-r2 ]]

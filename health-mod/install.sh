@@ -10,7 +10,14 @@ mkdir -p "$root" "$bin"
 tmp=$(mktemp -d "$root/.stage.XXXXXXXX")
 stage=$(mktemp -d "$bin/.hooks.XXXXXXXX")
 trap 'rm -rf "$tmp" "$stage"' EXIT
-get() { curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$1" -o "$2"; }
+get() {
+  local rc
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$1" -o "$2" || {
+    rc=$?
+    printf 'Download failed (curl %s): %s\n' "$rc" "$1" >&2
+    return "$rc"
+  }
+}
 usage() { echo "Usage: bash install.sh [--version] [0.177.4 | hooks-v0.177.4-r2 | latest]" >&2; }
 case ${1:-} in
   -h|--help) usage; exit 0 ;;
@@ -29,8 +36,13 @@ else
 fi
 helper=${CODEX_MONITOR_TAG:-}
 if [[ -z $core || -z $helper ]]; then
-  get "https://api.github.com/repos/$repo/releases?per_page=100" "$tmp/list"
-  grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"(hooks|monitor)-v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+"' "$tmp/list" | cut -d '"' -f4 | sort -V > "$tmp/tags" || true
+  if get "https://api.github.com/repos/$repo/releases?per_page=100" "$tmp/list" &&
+     grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"(hooks|monitor)-v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+"' "$tmp/list" | cut -d '"' -f4 | sort -V > "$tmp/tags" && [[ -s "$tmp/tags" ]]; then
+    : # Live discovery succeeded.
+  else
+    echo 'Release list unavailable. Using known releases (may not be the newest).' >&2
+    printf '%s\n' hooks-v0.177.4-r2 hooks-v0.180.0-r1 monitor-v1.1.0-r5 > "$tmp/tags"
+  fi
   if [[ -z $core ]]; then
     prefix=hooks-v
     if [[ $want != latest ]]; then prefix="hooks-v${want#v}-r"; fi
@@ -40,6 +52,7 @@ if [[ -z $core || -z $helper ]]; then
 fi
 [[ $core =~ ^hooks-v${semver}-r[0-9]+$ ]] || { echo "No matching hooks release for $want. Use an exact hooks-vX.Y.Z-rN tag for older releases." >&2; exit 1; }
 [[ $helper =~ ^monitor-v${semver}-r[0-9]+$ ]] || { echo 'Missing monitor release' >&2; exit 1; }
+echo "Selected $core + $helper" >&2
 download(){
   local url=https://github.com/$repo/releases/download/$1 name=$2 digest asset
   get "$url/$name" "$tmp/$name"

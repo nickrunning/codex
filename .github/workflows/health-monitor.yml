@@ -27,6 +27,25 @@ jobs:
           bash smoke.sh
           bash test-install.sh
           sha256sum codex-health-linux-x64 > codex-health-linux-x64.sha256
+      - name: Verify published Linux packages when release discovery returns 403
+        working-directory: health-mod
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          export HOME="$tmp" CODEX_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" CODEX_BIN_DIR="$tmp/bin"
+          export REAL_CURL="$(command -v curl)"
+          cat >"$tmp/curl" <<'SH'
+          #!/usr/bin/env bash
+          if [[ "$*" == *api.github.com/repos/* ]]; then
+            echo 'Simulated API 403' >&2
+            exit 22
+          fi
+          exec "$REAL_CURL" "$@"
+          SH
+          chmod +x "$tmp/curl"
+          PATH="$tmp:$PATH" bash install.sh 0.177.4
+          "$tmp/bin/codex" --version | grep -F '0.177.4'
+          "$tmp/bin/codex-health" status
       - uses: actions/upload-artifact@v4
         with:
           name: monitor

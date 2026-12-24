@@ -14,6 +14,16 @@ type -a codex
 codex
 ```
 
+### 版本查询返回 403
+
+GitHub Releases API 请求失败时，安装器会提示并使用内置的已发布版本清单，可能落后于最新版本。可同时指定两个完整标签，跳过 API 查询。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nickrunning/codex/mod/response-hooks/health-mod/install.sh | CODEX_MONITOR_TAG=monitor-v1.1.0-r5 bash -s -- hooks-v0.177.4-r2
+```
+
+若脚本本身或 Release 附件返回 403，固定版本无法解决该下载错误。附件下载失败会打印网址并停止，不切换现有命令。
+
 ### 指定核心版本
 
 不带参数时选择版本号最高的 Mod 核心。以下命令选择 0.177.4 的最新修订，找不到时停止安装。每次更新或切换时都要指定目标版本。监测程序仍默认使用最新版。
