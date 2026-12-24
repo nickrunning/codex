@@ -1,4 +1,5 @@
 pub(crate) mod responses;
+pub(crate) use responses::HookCapture;
 mod responses_error;
 
 pub(crate) use responses::ResponsesStreamEvent;

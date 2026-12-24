@@ -32,6 +32,8 @@ pub enum ModelRequestHookEvent {
         /// The provider's identifier for the completed or incomplete response, if available.
         #[schemars(with = "crate::schema::NullableString")]
         response_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        response_metadata: Option<Box<serde_json::Value>>,
     },
 }
 
@@ -64,6 +66,7 @@ impl ModelRequestHookEvent {
     pub fn completed(response_id: &str, token_usage: Option<&TokenUsage>) -> Self {
         Self::PostModelRequest {
             status: ModelRequestStatus::Completed,
+            response_metadata: None,
             error: None,
             token_usage: token_usage.cloned(),
             response_id: Some(response_id.to_owned()),
@@ -84,6 +87,7 @@ impl ModelRequestHookEvent {
         };
         Self::PostModelRequest {
             status: ModelRequestStatus::Failed,
+            response_metadata: None,
             error: Some(error.to_string()),
             token_usage,
             response_id,
@@ -93,6 +97,7 @@ impl ModelRequestHookEvent {
     pub fn cancelled() -> Self {
         Self::PostModelRequest {
             status: ModelRequestStatus::Cancelled,
+            response_metadata: None,
             error: None,
             token_usage: None,
             response_id: None,

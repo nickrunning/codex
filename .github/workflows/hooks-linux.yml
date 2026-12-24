@@ -1,0 +1,89 @@
+name: Codex Response Hooks 0.177.4 Linux x64
+on:
+  push:
+    branches: ['mod/response-hooks-0.177.4']
+    paths:
+      - 'codex-rs/**'
+      - '.github/workflows/hooks-linux.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codex-hooks-linux-177
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'nickrunning/codex' && github.ref == 'refs/heads/mod/response-hooks-0.177.4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 280
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      CODEX_REPO_ROOT: ${{ github.workspace }}
+      CODEX_MUSL_RELEASE_LINK_FLAGS: '1'
+      AWS_LC_SYS_NO_JITTER_ENTROPY: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.14.0
+          use-cache: false
+      - run: bash .github/scripts/install-musl-build-tools.sh
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-unknown-linux-musl
+      - name: Test and build
+        working-directory: codex-rs
+        run: |
+          set -euo pipefail
+          export STABLE_GIT_COMMIT=$GITHUB_SHA
+          # Upstream release tags bump workspace.version but keep local lock entries at 0.0.0.
+          cargo build --release --target "$TARGET" --bin bwrap
+          dir="target/$TARGET/release"
+          strip --strip-debug --strip-unneeded "$dir/bwrap"
+          export CODEX_BWRAP_SHA256=$(sha256sum "$dir/bwrap" | cut -d' ' -f1)
+          cargo build --locked --release --target "$TARGET" --bin codex --bin codex-exec-server --bin codex-code-mode-host
+          strip "$dir"/{codex,codex-exec-server,codex-code-mode-host}
+      - name: Package and smoke test
+        run: |
+          set -euo pipefail
+          dir="codex-rs/target/$TARGET/release"
+          mkdir dist
+          python3 scripts/build_codex_package.py --target "$TARGET" --variant codex --cargo-profile release \
+            --entrypoint-bin "$dir/codex" --bwrap-bin "$dir/bwrap" --exec-server-bin "$dir/codex-exec-server" \
+            --code-mode-host-bin "$dir/codex-code-mode-host" --package-dir "$RUNNER_TEMP/health-package"
+          cp LICENSE NOTICE HOOKS-MOD.md "$RUNNER_TEMP/health-package/"
+          "$RUNNER_TEMP/health-package/bin/codex" --version
+          cd dist
+          tar -czf codex-hooks-linux-x64.tar.gz -C "$RUNNER_TEMP/health-package" .
+          sha256sum codex-hooks-linux-x64.tar.gz > codex-hooks-linux-x64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health
+          path: dist/
+          compression-level: 0
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: health
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c codex-hooks-linux-x64.tar.gz.sha256
+          gh release create "hooks-v0.177.4-r$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Codex Response Hooks 0.177.4 r$GITHUB_RUN_NUMBER · Linux x64" --notes "Unofficial Codex fork. Set CODEX_RESPONSE_METADATA=1 to opt in to PostModelRequest metadata. See HOOKS-MOD.md." *

@@ -82,9 +82,16 @@ impl ResponseDelivery {
         let report = match &event {
             Ok(ResponseEvent::Completed {
                 response_id,
+                hook_metadata,
                 token_usage,
                 ..
-            }) => ModelRequestHookEvent::completed(response_id, token_usage.as_ref()),
+            }) => {
+                let mut report = ModelRequestHookEvent::completed(response_id, token_usage.as_ref());
+                if let ModelRequestHookEvent::PostModelRequest { response_metadata, .. } = &mut report {
+                    *response_metadata = hook_metadata.clone();
+                }
+                report
+            }
             Err(error) => ModelRequestHookEvent::failed(error),
             Ok(item) if self.holds(item) => {
                 if let Ok(item) = event {

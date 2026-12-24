@@ -3920,6 +3920,7 @@ async fn try_run_sampling_request(
                     .await;
             }
             ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage,
                 usage_metadata,

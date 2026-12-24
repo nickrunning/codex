@@ -1089,6 +1089,7 @@ async fn run_websocket_response_stream(
 ) -> Result<(), ApiError> {
     let mut last_server_model: Option<String> = None;
     let mut safety_buffering_treatment = SafetyBufferingTreatment::default();
+    let mut capture = crate::sse::HookCapture::new("websocket");
     if matches!(
         interrupt.clone().now_or_never(),
         Some(ResponseInterrupt::Cancel { .. })
@@ -1240,6 +1241,7 @@ async fn run_websocket_response_stream(
                 {
                     let _ = turn_state.set(response_turn_state);
                 }
+                capture.observe(&event);
                 let safety_buffering =
                     safety_buffering_for_event(&event, &mut safety_buffering_treatment);
                 let metadata_events = event.metadata_events(safety_buffering);
@@ -1252,7 +1254,10 @@ async fn run_websocket_response_stream(
                 let model = event.response_model();
                 // Preserve terminal usage before any accompanying notification can block.
                 let event = match process_responses_event(event) {
-                    Ok(Some(event @ ResponseEvent::Completed { .. })) => {
+                    Ok(Some(mut event @ ResponseEvent::Completed { .. })) => {
+                        if let ResponseEvent::Completed { hook_metadata, .. } = &mut event {
+                            *hook_metadata = capture.finish();
+                        }
                         *completion = Some(event);
                         Ok(None)
                     }

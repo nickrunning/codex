@@ -64,6 +64,9 @@ pub fn spawn_response_stream(
         .map(str::to_string);
     let safety_buffering_treatment =
         treatment_from_headers(&stream_response.headers).unwrap_or_default();
+    let mut capture = HookCapture::new("sse");
+    capture.headers(&stream_response.headers);
+    capture.model = server_model.clone();
     if let Some(turn_state) = turn_state.as_ref()
         && let Some(header_value) = stream_response
             .headers
@@ -94,6 +97,7 @@ pub fn spawn_response_stream(
             idle_timeout,
             telemetry,
             safety_buffering_treatment,
+            capture,
         )
         .await;
     });
@@ -183,6 +187,79 @@ where
     D: serde::Deserializer<'de>,
 {
     Value::deserialize(deserializer).map(Some)
+}
+
+// One capture per response. Never forward cookies, auth fields or free-form bodies.
+pub(crate) struct HookCapture {
+    start: Option<std::time::Instant>,
+    transport: &'static str,
+    available: bool,
+    selected: serde_json::Map<String, Value>,
+    model: Option<String>,
+    top_p: Option<f64>,
+    temperature: Option<f64>,
+}
+
+impl HookCapture {
+    pub(crate) fn new(transport: &'static str) -> Self {
+        Self {
+            start: (std::env::var("CODEX_RESPONSE_METADATA").as_deref() == Ok("1"))
+                .then(std::time::Instant::now),
+            transport,
+            available: false,
+            selected: serde_json::Map::new(),
+            model: None,
+            top_p: None,
+            temperature: None,
+        }
+    }
+
+    fn headers(&mut self, headers: &http::HeaderMap) {
+        if self.start.is_none() || headers.is_empty() {
+            return;
+        }
+        self.available = true;
+        for key in ["x-codex-safety-buffering-enabled", "x-codex-safety-buffering-faster-model"] {
+            if let Some(value) = headers.get(key) {
+                self.selected.insert(key.into(), serde_json::json!(value.to_str().ok().filter(|v| v.len() <= 256)));
+            }
+        }
+    }
+
+    pub(crate) fn observe(&mut self, event: &ResponsesStreamEvent) {
+        if self.start.is_none() {
+            return;
+        }
+        if let Some(model) = event.response_model() {
+            self.model = Some(model);
+        }
+        if let Some(response) = &event.response {
+            self.top_p = response.get("top_p").and_then(Value::as_f64).or(self.top_p);
+            self.temperature = response.get("temperature").and_then(Value::as_f64).or(self.temperature);
+            if self.model.is_none() {
+                self.model = response.get("model").and_then(Value::as_str).map(str::to_owned);
+            }
+        }
+        if self.transport == "websocket" {
+            if let Some(headers) = event.response.as_ref().and_then(|r| r.get("headers")).and_then(Value::as_object) {
+                self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
+            }
+            if matches!(event.kind(), "codex.response.metadata" | "response.metadata")
+                && let Some(headers) = event.headers.as_ref().and_then(Value::as_object)
+            {
+                self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
+            }
+        }
+    }
+
+    pub(crate) fn finish(&self) -> Option<Box<Value>> {
+        let start = self.start?;
+        Some(Box::new(serde_json::json!({
+            "version": 1, "transport": self.transport, "headers_available": self.available,
+            "headers": self.selected, "server_model": self.model, "top_p": self.top_p,
+            "temperature": self.temperature, "stream_ms": start.elapsed().as_millis()
+        })))
+    }
 }
 
 impl ResponsesStreamEvent {
@@ -532,6 +609,7 @@ pub fn process_responses_event(
                             resp.usage_metadata.get_or_insert_default().metadata = Some(metadata);
                         }
                         return Ok(Some(ResponseEvent::Completed {
+                            hook_metadata: None,
                             response_id: resp.id,
                             token_usage: resp.usage.map(Into::into),
                             usage_metadata: resp.usage_metadata,
@@ -606,6 +684,7 @@ pub async fn process_sse(
         idle_timeout,
         telemetry,
         SafetyBufferingTreatment::default(),
+        HookCapture::new("sse"),
     )
     .await;
 }
@@ -616,6 +695,7 @@ async fn process_sse_with_treatment(
     idle_timeout: Duration,
     telemetry: Option<Arc<dyn SseTelemetry>>,
     safety_buffering_treatment: SafetyBufferingTreatment,
+    mut capture: HookCapture,
 ) {
     let mut stream = stream.eventsource();
     let mut last_server_model: Option<String> = None;
@@ -671,6 +751,7 @@ async fn process_sse_with_treatment(
                 continue;
             }
         };
+        capture.observe(&event);
         let safety_buffering = event.safety_buffering(&safety_buffering_treatment);
         let metadata_events = event.metadata_events(safety_buffering);
 
@@ -693,7 +774,10 @@ async fn process_sse_with_treatment(
         }
 
         match process_responses_event(event) {
-            Ok(Some(event)) => {
+            Ok(Some(mut event)) => {
+                if let ResponseEvent::Completed { hook_metadata, .. } = &mut event {
+                    *hook_metadata = capture.finish();
+                }
                 let is_completed = matches!(event, ResponseEvent::Completed { .. });
                 if tx_event.send(Ok(event)).await.is_err() {
                     return;
@@ -892,6 +976,7 @@ mod tests {
 
         match &events[2] {
             Ok(ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage,
                 usage_metadata,
@@ -1091,6 +1176,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         match &events[0] {
             Ok(ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage,
                 usage_metadata,
@@ -1742,6 +1828,7 @@ mod tests {
         assert_matches!(
             &events[1],
             ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage: None,
                 usage_metadata: None,
@@ -1784,6 +1871,7 @@ mod tests {
         assert_matches!(
             &events[2],
             ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage: None,
                 usage_metadata: None,
@@ -1821,6 +1909,7 @@ mod tests {
         assert_matches!(
             &events[1],
             ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage: None,
                 usage_metadata: None,
@@ -1858,6 +1947,7 @@ mod tests {
         assert_matches!(
             &events[1],
             ResponseEvent::Completed {
+                hook_metadata: _,
                 response_id,
                 token_usage: None,
                 usage_metadata: None,
