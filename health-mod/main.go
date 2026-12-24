@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	_ "modernc.org/sqlite"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -216,7 +218,7 @@ func rpc(db *sql.DB, b []byte) M {
 	out := M{"jsonrpc": "2.0", "id": q.ID}
 	switch q.Method {
 	case "initialize":
-		out["result"] = M{"protocolVersion": q.Params.Protocol, "capabilities": M{"tools": M{}, "resources": M{}}, "serverInfo": M{"name": "codex-health", "version": "1.0.0"}}
+		out["result"] = M{"protocolVersion": q.Params.Protocol, "capabilities": M{"tools": M{}, "resources": M{}}, "serverInfo": M{"name": "codex-health", "version": "1.1.0"}}
 	case "ping":
 		out["result"] = M{}
 	case "tools/list":
@@ -259,7 +261,7 @@ var home, dir string
 
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("use collect | serve | status [thread] [model] | history [thread] [model] | install | uninstall")
+		return fmt.Errorf("use collect | serve | status [thread] [model] | history [thread] [model] | watch [thread] [model] | install | uninstall | mcp enable|disable")
 	}
 	home = os.Getenv("CODEX_HOME")
 	if home == "" {
@@ -273,8 +275,17 @@ func run() error {
 		return fmt.Errorf("CODEX_HOME must be absolute")
 	}
 	dir = filepath.Join(home, "codex-health")
+	if os.Args[1] == "check-hook-only-install" {
+		return nil
+	}
 	if os.Args[1] == "install" || os.Args[1] == "uninstall" {
 		return register(os.Args[1] == "install")
+	}
+	if os.Args[1] == "mcp" {
+		if len(os.Args) != 3 || (os.Args[2] != "enable" && os.Args[2] != "disable") {
+			return fmt.Errorf("use codex-health mcp enable|disable")
+		}
+		return configure(os.Args[2] == "enable", true)
 	}
 	db, e := database()
 	if e != nil {
@@ -282,6 +293,14 @@ func run() error {
 	}
 	defer db.Close()
 	switch os.Args[1] {
+	case "watch":
+		if len(os.Args) > 4 {
+			return fmt.Errorf("use codex-health watch [thread] [model]")
+		}
+		args := append(os.Args[2:], "", "")
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return watch(ctx, db, args[0], args[1], os.Stdout)
 	case "collect":
 		return collect(db, os.Stdin)
 	case "serve":
@@ -317,5 +336,37 @@ func main() {
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
+	}
+}
+
+// Print snapshots on change so a pipe or terminal can follow identical consecutive scores.
+func watch(ctx context.Context, db *sql.DB, thread, model string, out io.Writer) error {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var last, lastRequest string
+	var lastAttempt int
+	for {
+		c := config()
+		a, err := history(db, thread, model, c.Window)
+		if err != nil {
+			return err
+		}
+		line, request, attempt := "Waiting for completed requests…", "", 0
+		if len(a) > 0 {
+			s := a[0]
+			request, attempt = s.Request, s.Attempt
+			line = fmt.Sprintf("%s %s %s · %s", time.UnixMilli(s.Time).Format("15:04:05"), safe(s.Thread), safe(s.Model), render(a, c))
+		}
+		if line != last || request != lastRequest || attempt != lastAttempt {
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+			last, lastRequest, lastAttempt = line, request, attempt
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
 	}
 }

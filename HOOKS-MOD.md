@@ -14,7 +14,11 @@ type -a codex
 codex
 ```
 
-首次启动时，在启动提示或 /hooks 里审核新加的 codex-health collect 命令。安装器不会替你信任 Hook。如果已有其他状态栏 Provider，请通过 /statusline → Choose a status line provider 选择 codex-health / statusline。该 Provider 接管整行。默认显示请求模型、推理等级、统计、最新 top_p、服务端模型以及可用的上下文占用率。全新线程没有已完成请求时显示 HDR —。需本地 MCP 可用，托管策略可能禁用，原生 Cloud 模式不支持。
+首次启动时，在启动提示或 /hooks 里审核新加的 codex-health collect 命令。安装器不会替你信任 Hook。默认只注册 Hook。安装和更新均保留现有状态栏配置及 MCP 注册。使用内联 TOML Hook 时，只追加缺少的 Hook 配置。旧版若已启用 MCP，升级后仍会保留。
+
+## 可选 MCP
+
+执行 `codex-health mcp enable` 只注册服务。重启 Codex 后，可自行在 `/statusline` 选择 codex-health / statusline 接管整行。要停用，先在 `/statusline` 切换到其他 Provider 或原生状态栏，再执行 `codex-health mcp disable`。只使用命令行统计时无需启用 MCP。
 
 默认命令安装到 ~/.local/bin，可设置 CODEX_BIN_DIR。已有同名文件会备份一份为 .previous。包装脚本默认启用 CODEX_RESPONSE_METADATA=1。裸二进制默认关闭，使用 CODEX_RESPONSE_METADATA=0 codex 可临时关闭额外字段。不要用官方升级器覆盖 Mod。长期使用需把安装目录放在 PATH 前面。
 
@@ -24,7 +28,12 @@ codex
 codex-health status
 codex-health history
 codex-health history THREAD_ID MODEL_ID
+codex-health watch
+codex-health watch THREAD_ID
+codex-health watch THREAD_ID MODEL_ID
 ```
+
+watch 每秒读取一次本地数据库，启动时显示快照，随后只在结果或最新请求变化时追加一行。可重定向到文件，按 Ctrl+C 退出。没有样本时会等待。轮询间隔内的多条请求会汇总到一次刷新中。
 
 无参数选择最近线程和模型。仅保存已完成的 sampling，压缩、失败和取消不计入。按 thread_id + request_id 去重，重试保留更高 attempt_number。按线程和请求模型分组，子线程独立。SQLite 最多保留 10000 条，位于 $CODEX_HOME/codex-health/history.db，CODEX_HOME 默认 ~/.codex。历史顺序为本地回调写入次序。不要在多个账号之间复用同一个 CODEX_HOME。
 
@@ -54,6 +63,6 @@ codex-health history THREAD_ID MODEL_ID
 
 ## 卸载和开发
 
-先执行 codex-health uninstall 注销本工具的命令和 Provider。备份保存在 $CODEX_HOME/codex-health/backup-*，历史不删除。如果手动切过 Provider，请在 /statusline 选 Default。将安装目录下的 codex.previous 恢复为 codex，或者仅移除安装器创建的包装脚本以使用 PATH 里的原版。确认后再移除 codex-health。
+若启用了 MCP，先按上文停用。执行 codex-health uninstall 只注销 Hook。备份保存在 $CODEX_HOME/codex-health/backup-*，历史不删除。如果手动切过 Provider，请在 /statusline 选 Default。将安装目录下的 codex.previous 恢复为 codex，或者仅移除安装器创建的包装脚本以使用 PATH 里的原版。确认后再移除 codex-health。
 
 外部工具从 health-mod 目录运行 go test -race ./... 和 CGO_ENABLED=0 go build -o codex-health .。修改 health-mod 触发 monitor 系列发布，修改 codex-rs 触发 hooks 系列发布。推送到 mod/response-hooks 自动执行，两个流程都不改变 Latest。更新检测规则无需重新编译 Rust。

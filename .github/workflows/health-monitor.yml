@@ -24,6 +24,7 @@ jobs:
           go mod verify
           go test -race ./...
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o codex-health-linux-x64 .
+          bash smoke.sh
           sha256sum codex-health-linux-x64 > codex-health-linux-x64.sha256
       - uses: actions/upload-artifact@v4
         with:
@@ -46,4 +47,4 @@ jobs:
         run: |
           cd dist
           sha256sum -c codex-health-linux-x64.sha256
-          gh release create "monitor-v1.0.0-r$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Codex Health monitor r$GITHUB_RUN_NUMBER · Linux x64" --notes "External Go PostModelRequest collector and MCP status line. install.sh installs the hooks CLI and monitor together. Review the command in /hooks." *
+          gh release create "monitor-v1.1.0-r$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Codex Health monitor r$GITHUB_RUN_NUMBER · Linux x64" --notes "Hook-only by default. Run codex-health watch or opt in with codex-health mcp enable. Existing status lines are preserved. install.sh installs the hooks CLI and monitor together. Review the command in /hooks." *

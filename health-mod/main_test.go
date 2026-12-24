@@ -20,7 +20,7 @@ func TestRegister(t *testing.T) {
 	if err = toml.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg["env"] != nil || cfg["mcp_servers"].(M)["codex-health"].(M)["env"].(M)["CODEX_HOME"] != home {
+	if strings.Contains(string(data), "status_line_provider") || cfg["env"] != nil || cfg["mcp_servers"].(M)["codex-health"].(M)["env"].(M)["CODEX_HOME"] != home {
 		t.Fatal(string(data))
 	}
 	again, err := editConfig(data, exe, true)
@@ -90,7 +90,7 @@ func TestInstallInline(t *testing.T) {
 	home = t.TempDir()
 	dir = home + "/codex-health"
 	p := home + "/config.toml"
-	if e := save(p, []byte("[[hooks.Stop]]\nhooks = [{type='command',command='existing'}]\n")); e != nil {
+	if e := save(p, []byte("[tui]\nstatus_line = ['model']\n[[hooks.Stop]]\nhooks = [{type='command',command='existing'}]\n")); e != nil {
 		t.Fatal(e)
 	}
 	for _, add := range []bool{true, true, false} {
@@ -98,7 +98,7 @@ func TestInstallInline(t *testing.T) {
 			t.Fatal(e)
 		}
 		b, e := read(p)
-		if e != nil || !strings.Contains(string(b), "existing") || strings.Count(string(b), "[[hooks.PostModelRequest]]") != map[bool]int{true: 1, false: 0}[add] {
+		if e != nil || !strings.HasPrefix(string(b), "[tui]\nstatus_line = ['model']\n") || strings.Contains(string(b), "mcp_servers") || !strings.Contains(string(b), "existing") || strings.Count(string(b), "[[hooks.PostModelRequest]]") != map[bool]int{true: 1, false: 0}[add] {
 			t.Fatal(string(b), e)
 		}
 	}

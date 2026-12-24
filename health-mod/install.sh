@@ -37,7 +37,9 @@ if [[ ! -x "$dest/bin/codex" ]]; then
 fi
 download "$helper" codex-health-linux-x64
 install -m755 "$tmp/codex-health-linux-x64" "$stage/codex-health"
-printf '%s\n' '#!/usr/bin/env bash' 'export CODEX_RESPONSE_METADATA="${CODEX_RESPONSE_METADATA:-1}"' > "$stage/codex"
+# Older helpers implicitly edit the status line. Never run their installer.
+"$stage/codex-health" check-hook-only-install 2>/dev/null || { echo 'Hook-only installation requires monitor 1.1.0 or newer.' >&2; exit 1; }
+printf '%s\n' '#!/usr/bin/env bash'  'export CODEX_RESPONSE_METADATA="${CODEX_RESPONSE_METADATA:-1}"' > "$stage/codex"
 printf 'exec %q "$@"\n' "$dest/bin/codex" >> "$stage/codex"
 chmod 755 "$stage/codex"
 "$stage/codex" --version
@@ -56,7 +58,7 @@ fi
 if ! "$bin/codex-health" install; then
   if (( changed )); then
     rm -f "$bin/codex-health"
-  if [[ -e "$bin/codex-health.previous" || -L "$bin/codex-health.previous" ]]; then mv -Tf "$bin/codex-health.previous" "$bin/codex-health"; fi
+    if [[ -e "$bin/codex-health.previous" || -L "$bin/codex-health.previous" ]]; then mv -Tf "$bin/codex-health.previous" "$bin/codex-health"; fi
   fi
   exit 1
 fi

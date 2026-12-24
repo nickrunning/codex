@@ -41,7 +41,6 @@ func read(path string) ([]byte, error) {
 }
 func shell(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
-const provider = "status_line_provider = { server = \"codex-health\", tool = \"statusline\" } # codex-health"
 const marker = "# codex-health mcp begin"
 
 func editConfig(data []byte, exe string, add bool) ([]byte, error) {
@@ -63,24 +62,20 @@ func editConfig(data []byte, exe string, add bool) ([]byte, error) {
 		if servers["codex-health"] != nil {
 			return nil, fmt.Errorf("existing codex-health MCP configuration is unmanaged")
 		}
-		tui, _ := cfg["tui"].(M)
-		if tui["status_line_provider"] == nil {
-			table := regexp.MustCompile(`(?m)^\s*\[tui\][ \t]*(?:#[^\n]*)?$`).FindStringIndex(text)
-			if table != nil {
-				text = text[:table[1]] + "\n" + provider + text[table[1]:]
-			} else {
-				text += "\n[tui]\n" + provider + "\n"
-			}
-		} else {
-			fmt.Fprintln(os.Stderr, "Existing provider preserved. Select codex-health in /statusline.")
-		}
 		block, e := toml.Marshal(M{"command": exe, "args": []string{"serve"}, "env": M{"CODEX_HOME": home}})
 		if e != nil {
 			return nil, e
 		}
 		text += "\n" + marker + "\n[mcp_servers.codex-health]\n" + strings.Replace(string(block), "[env]\n", "[mcp_servers.codex-health.env]\n", 1) + "# codex-health mcp end\n"
 	} else {
-		text = strings.Replace(text, provider+"\n", "", 1)
+		if !strings.Contains(text, marker) {
+			return data, nil
+		}
+		tui, _ := cfg["tui"].(M)
+		active, _ := tui["status_line_provider"].(M)
+		if active["server"] == "codex-health" {
+			return nil, fmt.Errorf("select another provider in /statusline before disabling codex-health MCP")
+		}
 		text = regexp.MustCompile(`(?m)^# codex-health mcp begin\n\[mcp_servers\.codex-health\]\nargs = [^\n]+\ncommand = [^\n]+\n\n\[mcp_servers\.codex-health\.env\]\nCODEX_HOME = [^\n]+\n`).ReplaceAllString(text, "")
 		if strings.Contains(text, marker) {
 			return nil, fmt.Errorf("MCP block was edited, refusing to delete unrelated settings")
@@ -94,8 +89,7 @@ func editConfig(data []byte, exe string, add bool) ([]byte, error) {
 	if add {
 		servers, _ := checked["mcp_servers"].(M)
 		s, _ := servers["codex-health"].(M)
-		t, _ := checked["tui"].(M)
-		if s["command"] != exe || t["status_line_provider"] == nil {
+		if s["command"] != exe {
 			return nil, fmt.Errorf("cannot safely edit config.toml")
 		}
 	}
@@ -148,6 +142,10 @@ func editHooks(data []byte, cmd string, add bool) ([]byte, error) {
 	return json.MarshalIndent(obj, "", "  ")
 }
 func register(add bool) error {
+	return configure(add, false)
+}
+
+func configure(add, mcp bool) error {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
@@ -160,14 +158,25 @@ func register(add bool) error {
 	if e != nil {
 		return e
 	}
+	if mcp {
+		nc, err := editConfig(c, exe, add)
+		if err != nil || bytes.Equal(c, nc) {
+			return err
+		}
+		backup, err := os.MkdirTemp(dir, "backup-")
+		if err != nil {
+			return err
+		}
+		if err := save(filepath.Join(backup, "config.toml"), c); err != nil {
+			return err
+		}
+		return save(cp, nc)
+	}
 	h, e := read(hp)
 	if e != nil {
 		return e
 	}
-	nc, e := editConfig(c, exe, add)
-	if e != nil {
-		return e
-	}
+	nc := c
 	nh := h
 	command := "CODEX_HOME=" + shell(home) + " " + shell(exe) + " collect"
 	var original M
@@ -216,15 +225,8 @@ func register(add bool) error {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "Config backup:", backup)
-	if e = save(cp, nc); e != nil {
-		return e
+	if !bytes.Equal(c, nc) {
+		return save(cp, nc)
 	}
-	if !bytes.Equal(h, nh) {
-		e = save(hp, nh)
-	}
-	if e != nil {
-		_ = save(cp, c)
-		return e
-	}
-	return nil
+	return save(hp, nh)
 }
