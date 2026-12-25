@@ -240,15 +240,19 @@ impl HookCapture {
                 self.model = response.get("model").and_then(Value::as_str).map(str::to_owned);
             }
         }
-        if self.transport == "websocket" {
-            if let Some(headers) = event.response.as_ref().and_then(|r| r.get("headers")).and_then(Value::as_object) {
-                self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
-            }
-            if matches!(event.kind(), "codex.response.metadata" | "response.metadata")
-                && let Some(headers) = event.headers.as_ref().and_then(Value::as_object)
-            {
-                self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
-            }
+        // A gateway can relay upstream WebSocket metadata as SSE events.
+        if let Some(headers) = event
+            .response
+            .as_ref()
+            .and_then(|r| r.get("headers"))
+            .and_then(Value::as_object)
+        {
+            self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
+        }
+        if matches!(event.kind(), "codex.response.metadata" | "response.metadata")
+            && let Some(headers) = event.headers.as_ref().and_then(Value::as_object)
+        {
+            self.headers(&crate::responses_headers::json_headers_to_http_headers(headers));
         }
     }
 
@@ -820,6 +824,32 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_test::io::Builder as IoBuilder;
     use tokio_util::io::ReaderStream;
+
+    #[test]
+    fn hook_capture_reads_relayed_metadata_on_sse() {
+        let mut capture = HookCapture::new("sse");
+        capture.start = Some(std::time::Instant::now());
+        for event in [
+            json!({"type": "codex.response.metadata", "headers": {
+                "X-Codex-Safety-Buffering-Enabled": true,
+                "x-codex-safety-buffering-faster-model": "fast",
+                "set-cookie": "private"
+            }}),
+            json!({"type": "response.completed", "response": {"top_p": 0.95}}),
+        ] {
+            capture.observe(&serde_json::from_value(event).unwrap());
+        }
+        let metadata = capture.finish().unwrap();
+        assert_eq!(metadata["transport"], "sse");
+        assert_eq!(metadata["top_p"], 0.95);
+        assert_eq!(
+            metadata["headers"],
+            json!({
+                "x-codex-safety-buffering-enabled": "true",
+                "x-codex-safety-buffering-faster-model": "fast"
+            })
+        );
+    }
 
     async fn collect_events(chunks: &[&[u8]]) -> Vec<Result<ResponseEvent, ApiError>> {
         let mut builder = IoBuilder::new();
