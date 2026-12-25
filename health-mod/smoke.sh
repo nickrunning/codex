@@ -50,3 +50,23 @@ pid=
 cat "$tmp/log"
 test "$(wc -l < "$tmp/log")" -eq 2
 grep -q 'demo m .*1/1' "$tmp/log"
+
+printf '{"window":1}\n' > "$CODEX_HOME/codex-health/settings.json"
+sample() {
+  printf '{"hook_event_name":"PostModelRequest","status":"completed","kind":"sampling","thread_id":"demo","request_id":"%s","model":"m","response_metadata":%s}\n' "$1" "$2" | "$tool" collect
+}
+sample 2 null
+sample 3 null
+sample 4 '{"transport":"websocket"}'
+"$tool" watch demo m >"$tmp/log" &
+pid=$!
+wait_for 'HDR ? '
+if grep -q 'daemon version' "$tmp/log"; then exit 1; fi
+for id in 5 6 7; do sample "$id" null; done
+wait_for 'daemon version'
+sample 8 null
+sleep 1.2
+kill -TERM "$pid"
+wait "$pid"
+pid=
+test "$(grep -c 'daemon version' "$tmp/log")" -eq 1

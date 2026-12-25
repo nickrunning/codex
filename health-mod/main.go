@@ -339,15 +339,32 @@ func main() {
 	}
 }
 
+const missingThreshold = 3
+
+// Missing headers alone are normal on some WebSocket responses.
+func missingMetadata(a []sample) bool {
+	if len(a) < missingThreshold {
+		return false
+	}
+	for _, s := range a[:missingThreshold] {
+		m := s.Meta
+		if m.Transport != "" || m.Available || m.Top != nil || m.Temperature != nil || m.Server != "" || m.Duration != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Print snapshots on change so a pipe or terminal can follow identical consecutive scores.
 func watch(ctx context.Context, db *sql.DB, thread, model string, out io.Writer) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var last, lastRequest string
 	var lastAttempt int
+	warned := false
 	for {
 		c := config()
-		a, err := history(db, thread, model, c.Window)
+		a, err := history(db, thread, model, max(c.Window, missingThreshold))
 		if err != nil {
 			return err
 		}
@@ -355,7 +372,7 @@ func watch(ctx context.Context, db *sql.DB, thread, model string, out io.Writer)
 		if len(a) > 0 {
 			s := a[0]
 			request, attempt = s.Request, s.Attempt
-			line = fmt.Sprintf("%s %s %s · %s", time.UnixMilli(s.Time).Format("15:04:05"), safe(s.Thread), safe(s.Model), render(a, c))
+			line = fmt.Sprintf("%s %s %s · %s", time.UnixMilli(s.Time).Format("15:04:05"), safe(s.Thread), safe(s.Model), render(a[:min(len(a), c.Window)], c))
 		}
 		if line != last || request != lastRequest || attempt != lastAttempt {
 			if _, err := fmt.Fprintln(out, line); err != nil {
@@ -363,6 +380,13 @@ func watch(ctx context.Context, db *sql.DB, thread, model string, out io.Writer)
 			}
 			last, lastRequest, lastAttempt = line, request, attempt
 		}
+		missing := missingMetadata(a)
+		if missing && !warned {
+			if _, err := fmt.Fprintf(out, "连续 %d 次未收到响应元数据，请检查 CODEX_RESPONSE_METADATA 和 Mod 后台服务（codex app-server daemon version）\n", missingThreshold); err != nil {
+				return err
+			}
+		}
+		warned = missing
 		select {
 		case <-ctx.Done():
 			return nil

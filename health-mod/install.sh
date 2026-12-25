@@ -99,3 +99,28 @@ if ! "$bin/codex-health" install; then
 fi
 mv -Tf "$stage/codex" "$bin/codex"
 echo "Installed $core + $helper in $bin. Review the new PostModelRequest command in /hooks before use."
+
+# Use the CLI's own confirmation and restart safeguards for existing installations.
+home=${CODEX_HOME:-"$HOME/.codex"}
+daemon="$home/packages/app-server-daemon"
+daemon_matches() {
+  [[ ! -e "$daemon/auto-update-version" ]] && cmp -s "$dest/bin/codex" "$daemon/current/bin/codex"
+}
+if ! daemon_matches; then
+  update=("$bin/codex" app-server daemon update --from-cli)
+  result=
+  if [[ ! -e "$home/app-server-daemon" && ! -e "$daemon/current" && ! -e "$home/packages/standalone/current" ]]; then
+    result=$("${update[@]}" --yes)
+  elif [[ -t 2 ]] && ( : </dev/tty ) 2>/dev/null; then
+    # curl | bash owns stdin. A declined update returns success with no JSON.
+    result=$("${update[@]}" </dev/tty)
+  fi
+  if [[ -z $result ]]; then
+    printf 'Daemon sync deferred. Active work may be interrupted by a restart. When ready, run: %q app-server daemon update --from-cli\n' "$bin/codex" >&2
+  elif ! daemon_matches; then
+    echo 'Daemon package does not match the selected Mod. Check codex app-server daemon version.' >&2
+    exit 1
+  else
+    echo "Daemon pinned to $core."
+  fi
+fi
